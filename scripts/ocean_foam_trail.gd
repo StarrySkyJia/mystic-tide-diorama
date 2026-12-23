@@ -13,6 +13,7 @@ const STERN_EMIT_EVERY := 2
 
 var ocean: Node3D
 var boat: Node3D
+var contact_fx: Node3D
 var _particles: Array[Dictionary] = []
 var _cursor := 0
 var _travel_since_emit := 0.0
@@ -165,6 +166,8 @@ func _emit_pair(speed: float, speed_ratio: float) -> void:
 		particle["seed"] = absf(_noise(53 + _cursor))
 		particle["opacity"] = opacity
 		particle["kind"] = 0.0
+		if _emission_count % 3 == 0:
+			_emit_wake_grain(origin, side_sign, speed, speed_ratio, fwd, rgt)
 		_cursor = (_cursor + 1) % FOAM_CAPACITY
 
 
@@ -205,7 +208,18 @@ func _emit_stern_froth(speed: float, speed_ratio: float) -> void:
 	particle["seed"] = absf(_noise(83 + index) * 0.5 + 0.5)
 	particle["opacity"] = strength * (0.86 + absf(_noise(71 + index)) * 0.10)
 	particle["kind"] = 1.0
+	if _emission_count % 4 == 0:
+		_emit_wake_grain(stern, 0.0, speed, speed_ratio, fwd, rgt)
 	_cursor = (_cursor + 1) % FOAM_CAPACITY
+
+
+func _emit_wake_grain(origin: Vector2, side: float, speed: float, speed_ratio: float, fwd: Vector2, rgt: Vector2) -> void:
+	if contact_fx == null or ocean == null:
+		return
+	var world_origin := Vector3(origin.x, 0.0, origin.y)
+	var world_forward := Vector3(fwd.x, 0.0, fwd.y)
+	var world_right := Vector3(rgt.x, 0.0, rgt.y)
+	contact_fx.call("emit_wake_grain", world_origin, world_forward, world_right, side, speed, speed_ratio)
 
 
 func _update_particles(delta: float) -> void:

@@ -103,6 +103,7 @@ func _ready() -> void:
 	_contact_fx.set("ocean", self)
 	_contact_fx.set("layers", layers)
 	add_child(_contact_fx)
+	_foam.set("contact_fx", _contact_fx)
 	_reflection_rig = REFLECTION_RIG_SCRIPT.new()
 	add_child(_reflection_rig)
 	_reflection_rig.call("setup", self)

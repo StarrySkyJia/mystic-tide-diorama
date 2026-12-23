@@ -488,6 +488,26 @@ func emit_impact(world_point: Vector3, normal: Vector3, strength := 1.0) -> void
 		)
 
 
+## Same ballistic spray shader as the bow, but launched from the transom or
+## one of the two stern ribbons. Used sparingly so the wake keeps its clean
+## double line while gaining a handful of visible white grains.
+func emit_wake_grain(world_origin: Vector3, world_forward: Vector3, world_right: Vector3, side: float, speed: float, speed_ratio: float) -> void:
+	if ocean == null or not is_inside_tree():
+		return
+	speed_ratio = clampf(speed_ratio, 0.0, 1.0)
+	if speed_ratio <= 0.04:
+		return
+	var surface := float(ocean.call("sample_height", Vector3(world_origin.x, 0.0, world_origin.z)))
+	var origin := Vector3(world_origin.x, maxf(world_origin.y, surface) + 0.028, world_origin.z)
+	var velocity := -world_forward * (speed * 0.12 + _rng.randf_range(0.06, 0.22))
+	velocity += world_right * side * (_rng.randf_range(0.20, 0.44) + speed_ratio * 0.32)
+	velocity += UP * (_rng.randf_range(0.74, 1.16) + speed_ratio * 0.30)
+	_spawn_spray(
+		origin, velocity, _rng.randf_range(0.066, 0.114), _rng.randf_range(0.34, 0.68),
+		_rng.randf_range(0.60, 0.90), 1.0, 5.4, 0.62
+	)
+
+
 func _spawn_spray(origin: Vector3, velocity: Vector3, size: float, life: float, opacity: float, kind: float, gravity: float, drag: float) -> void:
 	for droplet in _spray:
 		if bool(droplet["alive"]):
