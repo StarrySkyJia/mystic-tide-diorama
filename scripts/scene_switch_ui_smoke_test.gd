@@ -1,12 +1,13 @@
 extends SceneTree
 
-## Real GUI hit-testing: click all four scenes in sequence and verify the
+## Real GUI hit-testing: click all five scenes in sequence and verify the
 ## destination script, selected state, transition lock and restored controls.
 
 const ROUTE := [
 	{"id": "church", "button": "ChurchButton", "script": "church_diorama.gd"},
 	{"id": "exterior", "button": "ExteriorButton", "script": "church_exterior.gd"},
 	{"id": "temple", "button": "TempleButton", "script": "undersea_temple.gd"},
+	{"id": "atoll", "button": "AtollButton", "script": "atoll_diorama.gd"},
 	{"id": "island", "button": "IslandButton", "script": "mystic_island.gd"},
 ]
 
@@ -50,10 +51,14 @@ func _run() -> void:
 		elif step["id"] == "exterior":
 			assert(destination.get("boat_root") is CharacterBody3D, "exterior fog scene builds its driving boat")
 			assert(destination.find_child("ExteriorHeightFog", true, false) is MeshInstance3D, "exterior fog is active")
+		elif step["id"] == "atoll":
+			assert(destination.get_node_or_null("OptimizedMysticBoat") == null, "atoll is a non-driving pixel diorama")
+			assert(destination.get_node_or_null("SunlitAtollModel") is Node3D, "atoll authored GLB is mounted")
+			assert(destination.find_child("AtollTitle", true, false) is Label, "atoll HUD is active")
 		else:
 			assert(destination.get_node_or_null("OptimizedMysticBoat") is CharacterBody3D, "boat scene still builds its controller")
 		await _capture(step["id"])
-	print("SCENE_SWITCH_UI_SMOKE_OK route=island→church→exterior→temple→island clicks=4 selected_states=true transition_lock=true")
+	print("SCENE_SWITCH_UI_SMOKE_OK route=island→church→exterior→temple→atoll→island clicks=5 selected_states=true transition_lock=true")
 	quit(0)
 
 
@@ -84,15 +89,15 @@ func _check_switcher(scene: Node, selected_id: String, busy: bool) -> void:
 	var switcher := scene.get_node_or_null("SceneSwitcher")
 	assert(switcher != null, "shared switcher exists in " + selected_id)
 	assert(switcher.get("current_scene_id") == selected_id, "switcher identity matches scene")
-	var buttons := {"island": "IslandButton", "church": "ChurchButton", "exterior": "ExteriorButton", "temple": "TempleButton"}
+	var buttons := {"island": "IslandButton", "church": "ChurchButton", "exterior": "ExteriorButton", "temple": "TempleButton", "atoll": "AtollButton"}
 	for destination_id in buttons:
 		var button := scene.find_child(buttons[destination_id], true, false) as Button
-		assert(button != null, "four destination buttons exist")
+		assert(button != null, "five destination buttons exist")
 		assert(button.disabled == (busy or destination_id == selected_id), "selected/busy disabled state is correct")
 
 
 func _check_busy(scene: Node) -> void:
-	for button_name in ["IslandButton", "ChurchButton", "ExteriorButton", "TempleButton"]:
+	for button_name in ["IslandButton", "ChurchButton", "ExteriorButton", "TempleButton", "AtollButton"]:
 		var button := scene.find_child(button_name, true, false) as Button
 		assert(button != null and button.disabled, "all buttons lock during transition")
 

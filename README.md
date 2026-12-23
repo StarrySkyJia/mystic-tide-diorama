@@ -1,12 +1,12 @@
-# Mystic Tide — 45° 像素立体场景：四座独立微缩景观
+# Mystic Tide — 45° 像素立体场景：五座独立微缩景观
 
-以 `D:\AI\Project\workSpace\mystic-sea` 的海岛、遗迹传送门、触手和小船为模型来源。当前版本包含三座可驾驶场景——**秘境之海**、**晨雾圣堂**、**遗迹外墙**——以及独立的**海底神庙**低模场景。右上角 UI 可在四者之间直接切换，海岛与圣堂也保留小船传送门往返；不包含药水店或店铺交互。原生视口为 **640 × 360（16:9）**，默认以 1280 × 720 窗口显示。
+以 `D:\AI\Project\workSpace\mystic-sea` 的海岛、遗迹传送门、触手和小船为模型来源。当前版本包含三座可驾驶场景——**秘境之海**、**晨雾圣堂**、**遗迹外墙**——以及独立的**海底神庙**低模场景与原创的**晴夏环礁**低模像素观景场景。右上角 UI 可在五者之间直接切换，海岛与圣堂也保留小船传送门往返；不包含药水店或店铺交互。原生视口为 **640 × 360（16:9）**，默认以 1280 × 720 窗口显示。
 
 跨场景复用时，阅读 [低模像素场景改造方法论与操作手册](PIXEL_SCENE_REBUILD_GUIDE.md)，其中包含参数表、验收清单和可交给其他模式执行的任务模板。
 
 ## 打开
 
-使用 Godot 4.7.2 打开本目录，主场景为 `scenes/main.tscn`（秘境之海）。按 F5 运行；场景脚本带 `@tool`，编辑器视口也能生成预览。如果从旧场景切换，使用“场景 → 重新加载已保存的场景”。也可以直接运行 `scenes/church.tscn`、`scenes/church_exterior.tscn` 或 `scenes/undersea_temple.tscn`。
+使用 Godot 4.7.2 打开本目录，主场景为 `scenes/main.tscn`（秘境之海）。按 F5 运行；场景脚本带 `@tool`，编辑器视口也能生成预览。如果从旧场景切换，使用“场景 → 重新加载已保存的场景”。也可以直接运行 `scenes/church.tscn`、`scenes/church_exterior.tscn`、`scenes/undersea_temple.tscn` 或 `scenes/atoll.tscn`。
 
 ## 操作
 
@@ -15,7 +15,7 @@
 - `Q / E`：平滑环绕旋转场景视角，不改变物理世界和船的控制参考系。
 - 鼠标滚轮：平滑放大、缩小场景；GUI 控件会优先处理自己的滚轮事件。
 - 右下角 `水色` 面板：分别点击浅水、深水色块，实时调整表面、水层和船浪的颜色。
-- 右上角 `秘境之海 / 晨雾圣堂 / 遗迹外墙 / 海底神庙`：鼠标点击直接切换；当前场景高亮，像素转场期间按钮锁定，避免重复进入。
+- 右上角 `秘境之海 / 晨雾圣堂 / 遗迹外墙 / 海底神庙 / 晴夏环礁`：鼠标点击直接切换；当前场景高亮，像素转场期间按钮锁定，避免重复进入。晴夏环礁为纯观景微缩（无小船驾驶），`Q / E` 或方向键 `← / →` 环绕，滚轮缩放，`WASD` 驾船仅适用于三个可驾驶场景。
 - `F` 或 `Enter`：当小船驶入传送门的提示范围、屏幕右下角出现交互提示时，穿过传送门。
 - 鼠标左键点击开阔水面：在点击位置生成一圈扩散、衰减的涟漪。
 - 船体使用 32 点凸包碰撞，海岛的 12 个网格使用离线烘焙的低模凹面静态碰撞；船头朝向前进方向，船尾尾迹自然拖在后侧。海面在四个方向上都没有可驾驶边界，相机会柔和跟随小船，可驶往任意远的海域。
@@ -54,16 +54,32 @@
 
 - `scripts/exterior_fog.gd` 配合 `shaders/exterior_height_fog.gdshader`、`shaders/exterior_light_scatter.gdshader` 构成深度感知的连续雾。相机固定正交，脚本每帧传真实 `camera_origin/right/up/forward/half extents/near/far`；shader 把反向深度线性化为 `mix(far, near, raw_depth)`，从近平面沿平行射线解析积分高度密度，只算水面以上空气柱，RGB 分通道消光、暗部染色，上限 `maximum_opacity=0.72`，默认密度 `0.10`、落差 `0.55`、最大路径 `62m`。不使用拍照贴图或雾气平面片，旋转只改变真实射线而不再改坏相机矩阵。
 - 暖金边光来自对深度缓冲的 12 次定向采样，受建筑遮挡形成放射状体积阴影；程序化微尘与缓慢漂移的光帘再将其分成柔和光柱。加性光柱与水雾使用同一相机与水体/不透明体终点，水下遗迹不会被当露天空气照亮；水面海床不写深度，因此大气也不会把海水误认作被遮挡的实体。旧的三片 Orthographic billboard 雾袋与错误逆矩阵重建已删除。
+- **全海面潮汐水体**：`shaders/exterior_full_sea.gdshader` 与 `scripts/church_exterior.gd` 将原先只覆盖模型周围的局部浅水换成无界水体，整张 `640×360` 视口的底色都是连续海面。可见浪形不再由正弦叠浪绘制，而由 128×128 无缝随机噪波图 `assets/church_exterior/tide_noise_map.png` 控制：R/G/B 通道分别是独立播种的宽带、中频涌浪与细浪随机场，以不同方向与速度滚动采样，再与共享物理波面的高度轻微耦合，在 `pixel_cells = 9.0` 的像素网格上分成深青、靛蓝、湖蓝、浅青到白沫。贴图由 `tools/generate_exterior_tide_noise.py` 可重复生成；粒子浮力仍使用 `ocean_water.gd` 的共享波场。高光覆盖已经收低：`foam_amount` 默认 `0.32`、`sparkle_amount` 默认 `0.055`，只有浪场与细浪噪波同时越过高阈值才出现白沫，十字闪光改为更柔和的青白色且数量大幅减少。漂浮的浅深水色块仍由右下角色板实时驱动，转向、缩放和全图航行时不会露出旧水盘边界；飞溅与船尾白浪继续抬升对应位置的浪色，标题与底部键位提示的墨色底板则在亮浪上保持可读。
+- **有体积的加深潮汐与真实半透明**：`shaders/exterior_tide_volume.gdshader`、`scripts/exterior_tide_volume.gd` 在原有无界着色海面之上围出一座有底的椭圆潮汐水体，不再用一张平面贴图伪造水深。共享水位由 `1.10` 抬到 `y = 1.72`，水体底面降到 `y = -1.68`，总厚度 `3.40`（约抬升 `0.62`、向下延伸 `1.68`）；范围以 `(-0.40, 0)` 为中心、长轴半径 `10`、短轴半径 `8.2`。顶面仍是像素阶梯的深青／湖蓝／浅青浪纹，沿用周围海面的噪波、调色板和物理涌浪高度，外缘用随角度起伏的亮色浪脊收口，不引入规则同心圆。水体启用真实 Alpha 混合：顶面基础不透明度 `0.52`、亮浪抬到最高 `0.88`；剖切侧壁的层色由水线亮缘的 `0.90` 降到中间海蓝阶的 `0.61`，深底为 `0.64–0.73`，仍能透出下方地基。从水线向下的 `7` 档青蓝阶梯、漂移的水下光带与倾斜明暗柱，把切面一直画到封闭的深靛底缘。渲染顺序改为无界海面（`10`）→水下金砂地基（`11`）→半透明潮汐体（`13`），因此地基是透过抬高水面和剖切水层**真实可见**，而非烘焙进海面颜色；船体浮力采样与高度雾的水面基准同步到新水位，相机跟随点的注视高度下调到 `y = 2.35`，在默认跟随船位时也能完整看到加深水体的底缘。顶面浪纹、侧壁层阶与漂移光带共用海面时间，右下角浅水／深水色板同时驱动原海面、潮汐体和船浪。
 
 ## 海底神庙（场景 C）
 
-原始 `scene_c.glb` 的海神雕像、三叉戟、祭坛、灯盏、植物和碎石共 21 个部件全部保留。Blender 管线将 994,464 顶点 / 1,455,566 三角形优化为 17,632 顶点 / 35,261 三角形；主雕像与祭坛使用 256px 限色贴图，其余部件使用 128/96/64px 贴图，统一为 64 色深海石材、青绿、金色系。运行时使用原生 640×360 视口、低对比度世界空间水纹、轻微漂浮微粒和 Q/E 环绕相机，不生成小船或碰撞驾驶逻辑。
+原始 `scene_c.glb` 的海神雕像、三叉戟、祭坛、灯盏、植物和碎石共 21 个部件全部保留。Blender 管线将 994,464 顶点 / 1,455,566 三角形优化为 17,632 顶点 / 35,261 三角形；主雕像与祭坛使用 256px 限色贴图，其余部件使用 128/96/64px 贴图，统一为 64 色深海石材、青绿、金色系。运行时使用原生 640×360 视口、轻微漂浮微粒和 Q/E 环绕相机，不生成小船或碰撞驾驶逻辑。
+
+- **淹没神庙的全海面**：`shaders/undersea_full_sea.gdshader` 将原来的浅暗水盘换成一座闭合的潮汐水体，水面抬到 `y = 2.02`，横跨整个椭圆基座；海神肩部及以下、祭坛与底层殿宇全部浸在透光水色里，三叉戟只留叉头和一截短杆、王冠尖与高处灯塔露出水面。水面以环礁式深青→湖蓝→浅青阶梯水色、块状涌浪、稀疏白沫与十字碎光铺满，并用三叉戟入水处的起伏白沫环、王冠周围的青绿浅滩光晕和一圈连续的亮色浪缘标出水面位置。
+- **通透水体与切面**：水面读取已绘制的场景，以冷色吸收罩住石像而非盖成不透明色块，因此仍能透过水色辨认沉没建筑；侧壁是一整段封闭的水柱剖面，从发亮水线、阶梯浪带和下潜焦散一路过渡到深靛底部。所有波纹、浮光和相机漂移以 6 秒无缝循环，截图/GIF 预览使用相同原生视口。
 
 - `assets/undersea_temple/undersea_temple_pixel.glb`：独立低模 GLB。
 - `source/undersea_temple_pixel.blend`：可编辑 Blender 源文件。
 - `tools/optimize_undersea_temple.py`：可重复执行的减面、清面、限色和导出管线。
-- `scenes/undersea_temple.tscn`、`scripts/undersea_temple.gd`：第四场景及独立灯光、水座、动画与 UI。
-- `scripts/undersea_temple_smoke_test.gd`：网格、贴图、三角形预算、相机与四按钮回归。
+- `scenes/undersea_temple.tscn`、`scripts/undersea_temple.gd`、`shaders/undersea_full_sea.gdshader`：第四场景及独立灯光、全海面潮汐水体、动画与 UI。
+- `scripts/undersea_temple_smoke_test.gd`：网格、贴图、三角形预算、全海面材质与水位、三叉戟出入水、相机与四按钮回归。
+
+## 晴夏环礁（第五场景 · 低模像素观景）
+
+原创热带泻湖立体插画，入口 `scenes/atoll.tscn`，无小船/碰撞驾驶，重点是可环绕观看的清晰轮廓、限色贴图与逐像素手绘感海面。**按约束不含任何动物**：参考图中的海鸥、螃蟹、海龟、海星与鱼均未建模或绘制，场景只有岩石、苔帽、棕榈/灌木/花瓣、水面与剖面基座。全池海水是同一张连续、水平、无孔洞的极坐标网格，岸石只与其相交而不分割水面。右上角第五个按钮 `晴夏环礁` 可直接进入；`Q / E` 或 `← / →` 对称环绕（±24°），滚轮在 `22°..34°` FOV 间平滑缩放。
+
+- **造型**：层叠收分的主峰覆以饱满苔帽草甸，正面拱洞真实贯通；前后礁石、翼状扶壁、两株分节棕榈、林下灌木与珊瑚/白花点围绕水面布置；浅盘沙质剖面侧壁呈暖砂→奶白→玉色→水蓝切面层。全部由 `tools/build_sunlit_atoll.py` 在 Blender bmesh 中参数化生成，源文件 `source/sunlit_atoll_pixel.blend`。
+- **预算与审计**：68 个命名网格实例、5,170 顶点、**7,642 三角**（约 12,000 预算的 63.7%）；6 张最近邻限色贴图（128²/64×128）+ 4 个纯色花瓣、花心、椰果材质。生成器实测水面为 1 个连通分量、265 顶点、484 三角、欧拉示性数 1、0 孔洞、唯一 44 边外缘；机器可读审计见 [docs/sunlit_atoll_audit.json](docs/sunlit_atoll_audit.json)（与 `tools_out/sunlit_atoll_audit.json` 同步），设计说明见 [docs/SUNLIT_ATOLL.md](docs/SUNLIT_ATOLL.md)。
+- **海与风**：`shaders/atoll_sea.gdshader` 在真实几何水面上生成青绿→孔雀蓝→深青阶梯水色、白沫岸线、浅水过渡带与碎光高光；拱洞内独立检索为受庇护的深蓝绿四阶闪色内湖，不出现外海白沫。31 片棕榈叶/林下叶按整数倍频谐波摆动，6 秒无缝循环；海面与叶片共用同一周期时钟，无随机抖动或全屏后处理。
+- **构图与 HUD**：基础透视机位为五按钮栏（右上）与操作提示（左下）预留空间，640×360 原生画面基座与最高叶尖均不裁切。左上暖金标题牌 `晴夏环礁 / SUNLIT ATOLL / PIXEL DIORAMA`，左下 `Q / E 环绕视角 · 滚轮缩放`。
+- **预览**：`render/atoll_preview.gif`（72 帧、640×360、共享无抖动调色板、约 80 ms/帧、无限循环）、`render/atoll_preview.png`（1280×720 最近邻海报）、`render/atoll_native.png`（640×360 原生静帧）。中间帧位于 `render/atoll_frames/`，真实窗口切换截图位于 `render/scene_switch_ui/atoll.png`。
+- **实现/验收细节**：见 [晴夏环礁设计、管线与测试报告](docs/SUNLIT_ATOLL.md)。
 
 ## 像素化管线
 
@@ -94,7 +110,7 @@
 - `shaders/pixel_portal.gdshader`：传送门色带与螺旋。
 - `scripts/island_smoke_test.gd`：模型、船控制与真实碰撞、Q/E 相机、传送门和动画回归验证。
 - `scripts/ocean_smoke_test.gd`：完整取景波格、GPU 顶点位移与真实材质、世界锚定重定位零误差、多点高度/法线动画、浪峰明暗、成对双道尾浪与船尾中线白沫配额/着色器分支断言、接触岸线/船首飞沫和独立交互高度验证。
-- `scripts/p0_regression_test.gd`：验证编辑器相机/船脚本为 `@tool`、船体采样尺寸与尾浪位置、世界波场在跨格后不变、远距离涟漪保留世界圆心、雾与光柱显式相机参数在 8 个方位持续正确、遗迹/雾/水渲染顺序和影子可调节的自发光/受光比例。
+- `scripts/p0_regression_test.gd`：验证编辑器相机/船脚本为 `@tool`、船体采样尺寸与尾浪位置、世界波场在跨格后不变、远距离涟漪保留世界圆心、雾与光柱显式相机参数在 8 个方位持续正确、海面→半透明潮汐体→水下地基的渲染顺序、加深水体的厚度与 Alpha，以及影子可调节的自发光/受光比例。
 - `scripts/water_performance_test.gd`：真实渲染帧间隔、P95 与慢帧统计。
 - `scripts/island_preview.gd`：无损 PNG 帧捕获。
 - `tools/export_mystic_preview.py`：无抖动共享调色板 GIF 导出。
@@ -102,9 +118,12 @@
 - `scenes/church.tscn`、`scripts/church_diorama.gd`：晨雾圣堂主场景与全部布景/动画/交互逻辑。
 - `shaders/rose_window.gdshader`、`shaders/rose_window_halo.gdshader`、`shaders/tide_gate.gdshader`、`shaders/morning_mist.gdshader`、`shaders/swaying_seaweed.gdshader`：圣堂专属着色器；水面使用上述共用连续海浪。
 - `scripts/scene_travel.gd`、`shaders/pixel_travel.gdshader`：双向传送门自动加载、抵达泊位交接与像素溶解过渡。
-- `scripts/scene_switcher.gd`：四个场景共用的右上角点击切换栏、当前项高亮与转场锁定。
-- `scripts/scene_switch_ui_smoke_test.gd`：真实 GUI 鼠标事件依次点击圣堂、外墙、神庙、海岛并验证目标场景、外墙船只与雾气实例及按钮状态。
-- `scenes/church_exterior.tscn`、`scripts/church_exterior.gd`：独立可驾驶的遗迹外墙雾海场景；`scripts/church_exterior_smoke_test.gd` 验证模型统计、Q/E、WASD 驾驶、船体浸浮和雾气挂载。
+- `scripts/scene_switcher.gd`：五个场景共用的右上角点击切换栏、当前项高亮与转场锁定；`scripts/scene_travel.gd` 同步注册 `atoll` 入口，晴夏环礁为纯观景非驾驶目的地。
+- `scripts/scene_switch_ui_smoke_test.gd`：真实 GUI 鼠标事件依次点击圣堂、外墙、神庙、晴夏环礁、海岛并验证目标场景、外墙船只与雾气实例、环礁 GLB/HUD 以及五按钮状态。
+- `scenes/atoll.tscn`、`scripts/atoll_diorama.gd`、`shaders/atoll_sea.gdshader`：第五场景晴夏环礁的运行时环境、材质、海面、6 秒海风循环、Q/E+滚轮透视相机与 HUD；`scripts/atoll_smoke_test.gd` 为其专项功能回归。
+- `tools/build_sunlit_atoll.py`、`tools/generate_atoll_textures.py`、`source/sunlit_atoll_pixel.blend`、`assets/sunlit_atoll/`：原创环礁的 Blender bmesh 参数化建模/导出、64 色贴图生成、可编辑源与运行时资产。
+- `scripts/atoll_preview.gd`、`scenes/atoll_preview.tscn`、`tools/export_atoll_preview.py`：环礁无损帧捕获、固定周期采样、共享调色板无抖动 GIF 与海报导出；详细统计见 [docs/SUNLIT_ATOLL.md](docs/SUNLIT_ATOLL.md)。
+- `scenes/church_exterior.tscn`、`scripts/church_exterior.gd`：独立可驾驶的遗迹外墙雾海场景；`scripts/church_exterior_smoke_test.gd` 验证模型统计、Q/E、WASD 驾驶、船体在新水位浸浮、雾气挂载、加深潮汐体的 `3.40` 厚度与半透明材质。
 - `scripts/chapel_smoke_test.gd`：圣堂结构、动态元素、提示、Q/E 相机与真实雕像网格碰撞回归验证。
 - `scripts/travel_smoke_test.gd`：真实按键驾驶 + 传送门往返端到端验证。
 - `scripts/church_preview.gd`、`scenes/church_preview.tscn`、`tools/export_church_preview.py`：晨雾圣堂预览帧捕获与无抖动 GIF 导出。
@@ -143,7 +162,16 @@
 & 'C:\Users\Administrator\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe' 'D:\AI\Project\godotGame\tools\package_undersea_temple.py'
 ```
 
-输出：`render/undersea_temple_preview.gif`、`render/undersea_temple_preview.png`、`render/undersea_temple_native.png` 和 `render/undersea_temple_comparison.png`。完整优化数据与命令见 [海底神庙优化报告](docs/undersea_temple_optimization.md)。
+输出：`render/undersea_temple_preview.gif`（640×360、72 帧、6 秒循环）、`render/undersea_temple_preview.png`（1280×720 最近邻放大）、`render/undersea_temple_native.png`（640×360）和 `render/undersea_temple_comparison.png`（1280×398）。完整优化数据与命令见 [海底神庙优化报告](docs/undersea_temple_optimization.md)。
+
+晴夏环礁预览（720p 窗口中直接渲染 72 帧原生环路，再离线合成 GIF）：
+
+```powershell
+& 'D:\software\godot\Godot_v4.7.2-stable_win64.exe\Godot_v4.7.2-stable_win64_console.exe' --path 'D:\AI\Project\godotGame' 'res://scenes/atoll_preview.tscn' -- --frames=72
+& 'C:\Users\Administrator\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe' 'D:\AI\Project\godotGame\tools\export_atoll_preview.py'
+```
+
+输出 `render/atoll_preview.gif`（640×360、72 帧、共享调色板、无抖动、80 ms/帧、无限循环）、`render/atoll_preview.png`（1280×720 最近邻放大）与 `render/atoll_native.png`。重新生成资产可依次运行 `tools/generate_atoll_textures.py`、`blender.exe -b -t 8 --python-exit-code 1 --python tools/build_sunlit_atoll.py`，再执行上面的 `--editor --import --quit` 导入；完整说明见 [晴夏环礁报告](docs/SUNLIT_ATOLL.md)。
 
 ## 验证
 
@@ -170,11 +198,12 @@
 
 验证覆盖：圣堂 19 个网格、9 个静态碰撞体、玫瑰窗/光晕/漩涡着色器、三盏氛围灯、5 只水母、6 片薄雾、36 粒尘埃与余烬、提示显隐、视觉浮动、船头朝向、扩大后的水域限位、Q/E 相机；以及持续按住 `W` 驾驶真实 `CharacterBody3D` 撞向导入的天使雕像网格，确认 `Collision_AngelStatue` 连续 53 个物理帧产生滑移接触，船体沿雕像侧面偏转而不是穿透（`collision_first_hit=50`、`collision_travel=8.563`）；以及仅用 `W/A/D` 从海岛出生点驶入传送门触发区、按 `F` 溶解切到圣堂并应用抵达泊位、再从圣堂泊位实际驾驶到潮汐漩涡、按 `F` 返回海岛并应用返程泊位，确认过渡遮罩与抵达姿态均被正确消费。
 
-海底神庙与四场景 UI 点击回归：
+海底神庙、晴夏环礁与五场景 UI 点击回归：
 
 ```powershell
 & 'D:\software\godot\Godot_v4.7.2-stable_win64.exe\Godot_v4.7.2-stable_win64_console.exe' --path 'D:\AI\Project\godotGame' --audio-driver Dummy --rendering-method gl_compatibility --script 'res://scripts/scene_switch_ui_smoke_test.gd'
 & 'D:\software\godot\Godot_v4.7.2-stable_win64.exe\Godot_v4.7.2-stable_win64_console.exe' --path 'D:\AI\Project\godotGame' --audio-driver Dummy --rendering-method gl_compatibility --script 'res://scripts/undersea_temple_smoke_test.gd'
+& 'D:\software\godot\Godot_v4.7.2-stable_win64.exe\Godot_v4.7.2-stable_win64_console.exe' --headless --path 'D:\AI\Project\godotGame' --script 'res://scripts/atoll_smoke_test.gd'
 ```
 
-测试发送真实鼠标移动、按下和释放事件，完成 `秘境之海 → 晨雾圣堂 → 遗迹外墙 → 海底神庙 → 秘境之海`，并检查当前项高亮、转场锁定、遮罩退出、三座驾驶场景的小船控制器与雾气，以及神庙研究场景不生成小船。四个实际画面保存在 `render/scene_switch_ui/`，其中外墙最新画面为 `render/exterior_golden_mist.png`。神庙单独测试还检查 21 个网格、35,261 三角形、材质完整、贴图不超过 256px、Q/E 旋转和第四按钮状态。
+测试发送真实鼠标移动、按下和释放事件，完成 `秘境之海 → 晨雾圣堂 → 遗迹外墙 → 海底神庙 → 晴夏环礁 → 秘境之海`，并检查当前项高亮、转场锁定、遮罩退出、三座驾驶场景的小船控制器与雾气、神庙与环礁两座观景场景不生成小船。五个实际画面保存在 `render/scene_switch_ui/`，其中外墙最新画面为 `render/exterior_golden_mist.png`。神庙单独测试还检查 21 个网格、35,261 三角形、材质完整、贴图不超过 256px、Q/E 旋转和按钮状态；环礁专项测试检查 68 个网格/7,642 三角、10 项基础材质与海面着色器、单 surface 484 三角的水平完整水面、68 节点名称中无动物/船/触手、31 叶无缝摆动、5 个目的地按钮、Q/E 实际环绕限位及滚轮 FOV 缓动。

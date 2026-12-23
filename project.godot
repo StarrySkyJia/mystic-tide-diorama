@@ -12,8 +12,8 @@ config_version=5
 
 config/name="Mystic Tide — Pixel Diorama"
 run/main_scene="res://scenes/main.tscn"
-run/max_fps=120
 config/features=PackedStringArray("4.7")
+run/max_fps=120
 
 [autoload]
 

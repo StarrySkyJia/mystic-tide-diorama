@@ -1,6 +1,6 @@
 extends CanvasLayer
 
-## Shared mouse-driven navigation for the four independent dioramas.
+## Shared mouse-driven navigation for the five independent dioramas.
 ## The autoload owns the actual transition so portal and button travel use
 ## exactly the same pixel dissolve, arrival poses and re-entry protection.
 
@@ -11,6 +11,7 @@ const DESTINATIONS := [
 	{"id": "church", "label": "晨雾圣堂", "button": "ChurchButton"},
 	{"id": "exterior", "label": "遗迹外墙", "button": "ExteriorButton"},
 	{"id": "temple", "label": "海底神庙", "button": "TempleButton"},
+	{"id": "atoll", "label": "晴夏环礁", "button": "AtollButton"},
 ]
 
 var _buttons: Dictionary = {}
