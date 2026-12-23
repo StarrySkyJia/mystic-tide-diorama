@@ -1,3 +1,4 @@
+@tool
 extends Camera3D
 
 ## Q/E orbit the camera around the diorama. Moving the camera instead of the

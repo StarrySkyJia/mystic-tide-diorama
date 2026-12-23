@@ -3,6 +3,7 @@ extends Node3D
 ## The drowned foundation is genuine geometry below the waterline. It sits on
 ## layer 4 so the main camera sees it through the translucent surface, while
 ## the mirror camera (layer 1) does not duplicate it in the reflection pass.
+## Drawn after aerial fog, then filtered by the transparent ocean on top.
 
 const RUIN_SHADER := preload("res://shaders/submerged_ruins.gdshader")
 const RUIN_LAYER := 1 << 3
@@ -26,6 +27,7 @@ func _ready() -> void:
 func _material(color: Color, lit: Color, masonry: float, caustics: float, glow: float = 0.0) -> ShaderMaterial:
 	var material := ShaderMaterial.new()
 	material.shader = RUIN_SHADER
+	material.render_priority = 9
 	material.set_shader_parameter("stone_color", color)
 	material.set_shader_parameter("lit_color", lit)
 	material.set_shader_parameter("water_level", water_level)
@@ -37,10 +39,12 @@ func _material(color: Color, lit: Color, masonry: float, caustics: float, glow: 
 
 
 func _build_materials() -> void:
-	_masonry = _material(Color("#175e7c"), Color("#59c9d0"), 0.82, 0.50, 0.08)
-	_cap = _material(Color("#328da5"), Color("#9cefe0"), 0.62, 0.58, 0.16)
-	_rubble = _material(Color("#1e617d"), Color("#4cb4bd"), 0.24, 0.55, 0.06)
-	_window = _material(Color("#071e30"), Color("#1c91a0"), 0.0, 0.0, 0.38)
+	# Warm limestone under cool turquoise water reads as a distinct submerged
+	# structure instead of another blue shape camouflaged by the sea.
+	_masonry = _material(Color("#d9a35b"), Color("#ffe6a8"), 0.82, 0.34, 0.05)
+	_cap = _material(Color("#efbd76"), Color("#fff0bd"), 0.62, 0.40, 0.07)
+	_rubble = _material(Color("#b98d62"), Color("#f5d9a1"), 0.24, 0.38, 0.03)
+	_window = _material(Color("#182a35"), Color("#476d78"), 0.0, 0.0, 0.18)
 
 
 func _build_foundation() -> void:

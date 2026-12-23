@@ -1,3 +1,4 @@
+@tool
 extends CharacterBody3D
 
 ## Arcade boat handling on the horizontal water plane. The visual model bobs
@@ -13,6 +14,14 @@ extends CharacterBody3D
 @export var navigate_unbounded := true
 
 var speed := 0.0
+# Hull footprint in steering space, measured from the actual imported mesh.
+# Wake placement and buoyancy sampling both read these values.
+var hull_half_beam := 0.535
+var hull_half_length := 1.41
+var hull_center_local := Vector2.ZERO
+var hull_bow_distance := 1.40
+var hull_stern_distance := 1.42
+var hull_stern_half_beam := 0.34
 
 # Offline convex envelope of the imported 9,106-triangle hull, already rotated
 # into steering space and extended below the waterline. Generating this envelope
@@ -62,7 +71,13 @@ func _physics_process(delta: float) -> void:
 	var steer_authority := 0.35 + 0.65 * clampf(absf(speed) / maximum_speed, 0.0, 1.0)
 	rotation.y -= steering * turn_speed * travel_sign * steer_authority * delta
 	velocity = -global_basis.z * speed
+	var plane_y := global_position.y
 	move_and_slide()
+	# Navigation stays on a horizontal plane. Sloped or uneven collision
+	# geometry may push a floating body upward; undo that so the root never
+	# climbs a bank. Visual heave, pitch and roll belong to the child model.
+	global_position.y = plane_y
+	velocity.y = 0.0
 	if not navigate_unbounded:
 		_constrain_to_water()
 
@@ -84,6 +99,15 @@ func _create_hull_collision() -> void:
 	# The baked envelope is in steering space for the shared 0.29-scaled model.
 	# Church uses the same model at 0.31; scale the points without rebuilding.
 	var hull_scale := hull.global_transform.basis.get_scale().x / 0.29
+	# The two imported hulls have different pivots. Measure in this body's
+	# local steering frame rather than assuming a shared centre or half-length.
+	var local_box := (global_transform.affine_inverse() * hull.global_transform) * hull.get_aabb()
+	hull_half_beam = maxf(local_box.size.x * 0.5, 0.05)
+	hull_half_length = maxf(local_box.size.z * 0.5, 0.05)
+	hull_center_local = Vector2(local_box.position.x + hull_half_beam, local_box.position.z + hull_half_length)
+	hull_bow_distance = -local_box.position.z
+	hull_stern_distance = local_box.end.z
+	hull_stern_half_beam = hull_half_beam * 0.66
 	var points := PackedVector3Array()
 	points.resize(BAKED_HULL_POINTS.size())
 	for index in range(BAKED_HULL_POINTS.size()):

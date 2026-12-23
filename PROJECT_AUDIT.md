@@ -2,7 +2,17 @@
 
 > 体检时间：2026-12-23  
 > 引擎环境：Godot 4.7.2，GL Compatibility（OpenGL 3.3），视口 640×360（窗口 1280×720），测试显卡 GTX 1650  
-> 体检方式：**只读审计**。未修改任何项目脚本、场景或资源（已校验当日 12:00 后非 `.godot` 项目文件改动数为 **0**）。所有临时探针都放在 `D:\Temp\godot_audit\` 下，可随时删除。
+> 体检方式：**只读审计**。体检阶段未修改项目文件；所有临时探针都放在 `D:\Temp\godot_audit\` 下。后续实施记录见下一节，原始体检数据保留用于对照。
+
+## P0 实施记录（2026-12-23）
+
+Git 基线为 `4aea6a5 chore: baseline project snapshot before P0 fixes`；以下 4 项已完成首轮修复，后续修改只提交了对应源码、测试与文档，未纳入工作区里的其他未跟踪内容。
+
+- **P0-1**：`scripts/orbit_camera.gd`、`scripts/boat_controller.gd` 标记 `@tool`，编辑器与 `-s` 都拿到真实脚本实例；海岛、圣堂相机已跟随船，外墙相机改为跟随 `ExteriorSailCat`。原生日志 `render/p0_logs/main_editor_run.log` 无 `follow_body`/placeholder/脚本错误。
+- **P0-2**：GPU 波场与涟漪统一在未位移的世界 XZ 上求值（`MODEL_MATRIX * vec4(VERTEX.x, 0, VERTEX.z, 1)`），CPU/GPU 复用同一高度来源；实侧 `hull_center_local=(-0.037823,-0.000304)`、半长 `1.42111m`、半宽 `0.56684m`、船首/尾 `1.42141/1.42081m`。浮体采样改用实测船形，尾浪源移到船尾外沿；`MOTION_MODE_FLOATING` 锁回水平面，Y 只由船模浮力表现。`ocean_smoke_test` 报告 `world_anchor_error=0`、`resting_gap=-0.0084m`、`sailing_gap=0.0206m`。
+- **P0-3**：删除雾与光柱的 `inverse_view`/`inverse_projection` 重建；脚本每帧传正交相机真实 `origin/right/up/forward/half extents/near/far`，shader 用 `distance_from_depth(raw)=mix(far,near,raw)` 并沿每条平行视线积分到首个不透明体或水面，高度雾与加性光柱共享同一相机/水体边界。密度、步数与消光可配置；默认 `fog_density=0.10, height_falloff=0.55, maximum_distance=62, maximum_opacity=0.72, sun_scatter=0.19`。最终实帧 `render/p0_final/exterior_yaw_090.png`、`exterior_yaw_270.png` 等四个方向稳定，无全亮/丢雾。
+- **P0-4**：水体保持 PBR 受光与 `ALBEDO = color * light_gain`，降低噪声占比 `color_variation=0.08`、柔和水面法线并提高粗糙度到 `0.64`；自发光只保留 `body_emission=0.36`，反射 Fresnel 改为 `dot(NORMAL, VIEW)`，镜面强度 `0.85`、扰动 `0.014`。外墙去掉水面重复烘焙的 `atmosphere_strength=0.0`；水下遗迹在雾底之后、透明水面之前绘制（priority `9`），以暖石材提供真实可辨的水下轮廓；水面继续真实接收灯光、影子、镜台船帆倒影和下方遗迹。
+- **验证边界**：新增 `scripts/p0_regression_test.gd`；主场景/圣堂/外墙/海底神庙、UI 切场景、双向传送、帧耗回归均通过。最终真实 OpenGL 120 Hz `WATER_FRAME_PACING average_ms=8.33 p95_ms=8.78 worst_ms=11.68 slow_frames=0/160 average_fps=120.0`。已知原有 `editor_preview_smoke_test.gd` 用 `--headless --editor -s` 启动时在 `_run:22 viewport geometry was not generated` 失败，这是无窗口模式下编辑器预览测试的限制，需在带窗口编辑器环境复验，不能算通过。审计中关于启动/切场景、CPU 泡沫、自动化断言等 P1/P2 项目仍是后续事项。
 
 ---
 
@@ -76,7 +86,7 @@
 
 ## P0 —— 直接修复用户能看到的 bug
 
-### P0-1 控制台持续报错（编辑器每次打开 `main.tscn` 就刷）
+### P0-1 控制台持续报错（编辑器每次打开 `main.tscn` 就刷）——已修复
 
 **日志原文**
 ```text
@@ -108,7 +118,7 @@ SCRIPT ERROR: Invalid call function 'follow_body' (via call): Attempt to call a 
 
 ---
 
-### P0-2 船与下方轨迹/波纹偏移
+### P0-2 船与下方轨迹/波纹偏移——已修复
 
 这是 **3 个独立 bug 叠加**，必须一起改，只改其中一个都会继续偏。
 
@@ -163,7 +173,7 @@ SCRIPT ERROR: Invalid call function 'follow_body' (via call): Attempt to call a 
 
 ---
 
-### P0-3 外墙旋转丢雾/全亮 + 全屏死灰蓝
+### P0-3 外墙旋转丢雾/全亮 + 全屏死灰蓝——已修复
 
 **根因 1：逆矩阵与深度全部用错（`scripts/exterior_fog.gd:130`、`shaders/exterior_height_fog.gdshader:37-55`）**
 - 脚本传了 `camera.global_transform.affine_inverse()`（这是 **world→view** 矩阵）给 `inverse_view`，而 shader 第 40 行把它当 view→world 去乘世界方向。
@@ -206,7 +216,7 @@ SCRIPT ERROR: Invalid call function 'follow_body' (via call): Attempt to call a 
 
 ---
 
-### P0-4 水不像半透明水体、纹理扭曲、看不到水下建筑、倒影与影子弱
+### P0-4 水不像半透明水体、纹理扭曲、看不到水下建筑、倒影与影子弱——已修复
 
 #### 1. 深浅色 70% 来自噪声云团 → “像扭曲贴图而不是水体”
 - `shaders/ocean_surface.gdshader:161-166`：

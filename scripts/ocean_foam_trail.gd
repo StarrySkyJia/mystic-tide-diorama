@@ -78,14 +78,19 @@ func _emit_step(speed_ratio: float) -> void:
 	var right := boat.global_transform.basis.x.normalized()
 	var fwd := Vector2(forward.x, forward.z)
 	var rgt := Vector2(right.x, right.z)
-	var stern := Vector2(boat.global_position.x, boat.global_position.z) - fwd * 0.47
+	var center := _boat_center()
+	var stern_distance := _boat_metric("hull_stern_distance", 1.42)
+	var stern_beam := _boat_metric("hull_stern_half_beam", 0.34)
+	var boat_xz := Vector2(boat.global_position.x, boat.global_position.z)
+	# Leave from the actual transom rather than from a point near midship.
+	var stern := boat_xz + rgt * center.x - fwd * stern_distance
 	for side in [-1.0, 1.0]:
 		var side_sign := float(side)
 		# Two bright outer lips trail from the quarters of the hull. Their
 		# lateral velocity rises with throttle, opening a wake rather than
 		# leaving an evenly spaced row of dots.
 		var lip_jitter := absf(_random())
-		var lip_point: Vector2 = stern + rgt * side_sign * (0.185 + lip_jitter * 0.035) + fwd * (absf(_random()) * 0.045)
+		var lip_point: Vector2 = stern - rgt * side_sign * stern_beam * (0.94 + lip_jitter * 0.08) + fwd * (absf(_random()) * 0.040)
 		var lip_drift: Vector2 = rgt * side_sign * (0.105 + speed_ratio * 0.34 + absf(_random()) * 0.045) - fwd * (0.012 + speed_ratio * 0.038)
 		var lip_tangent: Vector2 = (-fwd + lip_drift.normalized() * 0.28).normalized()
 		_spawn(
@@ -98,7 +103,7 @@ func _emit_step(speed_ratio: float) -> void:
 		# Diffuse prop-wash fills the middle of the V with larger, slower,
 		# transparent aqua clouds. Noise in the shader leaves airy pores.
 		var wash_jitter := _random() * 0.034
-		var wash_point: Vector2 = stern + rgt * (side_sign * (0.065 + absf(_random()) * 0.11) + wash_jitter) - fwd * (absf(_random()) * 0.055)
+		var wash_point: Vector2 = stern - rgt * (side_sign * stern_beam * (0.22 + absf(_random()) * 0.46) + wash_jitter) + fwd * (absf(_random()) * 0.030)
 		var wash_drift: Vector2 = rgt * side_sign * (0.020 + speed_ratio * 0.052) - fwd * (0.009 + speed_ratio * 0.017)
 		var wash_tangent: Vector2 = (-fwd + wash_drift.normalized() * 0.16).normalized()
 		_spawn(
@@ -176,8 +181,10 @@ func _update_hull_wash(speed_ratio: float) -> void:
 		return
 	var forward := -boat.global_transform.basis.z.normalized()
 	var right := boat.global_transform.basis.x.normalized()
-	var beam := 0.535 + speed_ratio * 0.035
-	var keel := 0.765 + speed_ratio * 0.045
+	var center := _boat_center()
+	var center_world := boat.global_position + right * center.x - forward * center.y
+	var beam := _boat_metric("hull_half_beam", 0.535) * 1.01 + speed_ratio * 0.035
+	var keel := _boat_metric("hull_half_length", 1.41) * 0.99 + speed_ratio * 0.045
 	for index in range(HULL_FLECKS):
 		_particles[index]["alive"] = true
 		var angle := TAU * float(index) / float(HULL_FLECKS)
@@ -185,7 +192,7 @@ func _update_hull_wash(speed_ratio: float) -> void:
 		var across := cos(angle)
 		var pulse := 0.012 * sin(angle * 5.0 + _elapsed * 1.7 + float(index) * 0.61)
 		var offset := right * (across * (beam + pulse)) + forward * (along * (keel + pulse * 0.7))
-		var point := boat.global_position + offset
+		var point := center_world + offset
 		var tangent_world := -right * (along * beam) + forward * (across * keel)
 		var tangent := Vector2(tangent_world.x, tangent_world.z).normalized()
 		var bow := smoothstep(-0.08, 0.82, along)
@@ -229,6 +236,24 @@ func _boat_speed() -> float:
 	if value is float or value is int:
 		return value
 	return 0.0
+
+
+func _boat_center() -> Vector2:
+	if boat == null or not is_instance_valid(boat):
+		return Vector2.ZERO
+	var value: Variant = boat.get("hull_center_local")
+	if value is Vector2:
+		return value
+	return Vector2.ZERO
+
+
+func _boat_metric(property: String, fallback: float) -> float:
+	if boat == null or not is_instance_valid(boat):
+		return fallback
+	var value: Variant = boat.get(property)
+	if value is float or value is int:
+		return maxf(float(value), 0.05)
+	return fallback
 
 
 func _random() -> float:

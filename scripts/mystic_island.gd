@@ -81,7 +81,7 @@ func _process(delta: float) -> void:
 		return
 	time += delta
 	if boat_visual and water:
-		var hull: Vector3 = water.sample_hull(boat_root.global_position, boat_root.global_transform.basis)
+		var hull: Vector3 = water.sample_hull_for_body(boat_root.global_position, boat_root.global_transform.basis, boat_root)
 		var signed_speed := float(boat_root.get("speed"))
 		var target_pitch := clampf(hull.y + signed_speed * 0.010, -0.18, 0.18)
 		var target_roll := clampf(hull.z, -0.16, 0.16)

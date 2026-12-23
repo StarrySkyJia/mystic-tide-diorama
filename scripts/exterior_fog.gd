@@ -7,17 +7,18 @@ extends MeshInstance3D
 const FOG_SHADER := preload("res://shaders/exterior_height_fog.gdshader")
 const SCATTER_SHADER := preload("res://shaders/exterior_light_scatter.gdshader")
 
-@export var fog_density := 0.17
+@export var fog_density := 0.10
 @export var height_falloff := 0.55
 @export var ground_height := 1.10
-@export var maximum_opacity := 0.91
-@export var maximum_distance := 84.0
+@export var water_height := 1.10
+@export var maximum_opacity := 0.72
+@export var maximum_distance := 62.0
 @export var channel_extinction := Vector3(1.46, 1.0, 0.74)
 @export var fog_tint := Color("#29485d")
 @export var sunlight_tint := Color("#ffb15a")
 @export var shadow_tint := Color("#102536")
-@export var sun_scatter := 0.30
-@export var shaft_distance := 0.46
+@export var sun_scatter := 0.19
+@export var shaft_distance := 0.40
 
 var _material: ShaderMaterial
 var _scatter_material: ShaderMaterial
@@ -86,6 +87,7 @@ func _push_static_parameters() -> void:
 	_material.set_shader_parameter("fog_density", fog_density)
 	_material.set_shader_parameter("height_falloff", height_falloff)
 	_material.set_shader_parameter("ground_height", ground_height)
+	_material.set_shader_parameter("water_height", water_height)
 	_material.set_shader_parameter("maximum_opacity", maximum_opacity)
 	_material.set_shader_parameter("maximum_distance", maximum_distance)
 	_material.set_shader_parameter("channel_extinction", channel_extinction)
@@ -98,6 +100,7 @@ func _push_static_parameters() -> void:
 		_scatter_material.set_shader_parameter("fog_density", fog_density)
 		_scatter_material.set_shader_parameter("height_falloff", height_falloff)
 		_scatter_material.set_shader_parameter("ground_height", ground_height)
+		_scatter_material.set_shader_parameter("water_height", water_height)
 		_scatter_material.set_shader_parameter("maximum_distance", maximum_distance)
 		_scatter_material.set_shader_parameter("maximum_opacity", maximum_opacity)
 		_scatter_material.set_shader_parameter("debug_mode", debug_scatter)
@@ -123,14 +126,23 @@ func _update_projection() -> void:
 	if viewport_camera == null:
 		return
 	var rect := get_viewport().get_visible_rect().size
-	if rect.y > 0.0:
-		_material.set_shader_parameter("aspect_ratio", rect.x / rect.y)
-		_scatter_material.set_shader_parameter("aspect_ratio", rect.x / rect.y)
-	var inverse_projection := viewport_camera.get_camera_projection().inverse()
-	var inverse_view := viewport_camera.global_transform.affine_inverse()
+	var aspect := rect.x / maxf(rect.y, 1.0)
+	var camera_basis := viewport_camera.global_transform.basis.orthonormalized()
+	var camera_right := camera_basis.x.normalized()
+	var camera_up := camera_basis.y.normalized()
+	var camera_forward := -camera_basis.z.normalized()
+	var half_height := viewport_camera.size * 0.5
+	var half_width := half_height * aspect
 	for pass_material in [_material, _scatter_material]:
-		pass_material.set_shader_parameter("inverse_projection", inverse_projection)
-		pass_material.set_shader_parameter("inverse_view", inverse_view)
+		pass_material.set_shader_parameter("aspect_ratio", aspect)
+		pass_material.set_shader_parameter("camera_origin", viewport_camera.global_position)
+		pass_material.set_shader_parameter("camera_right", camera_right)
+		pass_material.set_shader_parameter("camera_up", camera_up)
+		pass_material.set_shader_parameter("camera_forward", camera_forward)
+		pass_material.set_shader_parameter("camera_half_width", half_width)
+		pass_material.set_shader_parameter("camera_half_height", half_height)
+		pass_material.set_shader_parameter("camera_near", viewport_camera.near)
+		pass_material.set_shader_parameter("camera_far", viewport_camera.far)
 	if _light != null and is_instance_valid(_light):
 		# Directional lights travel along local -Z; local +Z points at the sun.
 		var toward_sun := _light.global_transform.basis.z.normalized()

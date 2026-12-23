@@ -11,14 +11,14 @@ uniform float water_level = 1.12;
 uniform float inner_radius = 10.58;
 uniform float ellipse_ratio = 0.82;
 uniform float clarity_shallow : hint_range(0.0, 0.8) = 0.22;
-uniform float clarity_deep : hint_range(0.0, 0.95) = 0.60;
-uniform float color_variation : hint_range(0.0, 1.0) = 0.70;
-uniform float light_gain : hint_range(0.1, 1.5) = 0.52;
-uniform float body_emission : hint_range(0.0, 1.2) = 0.72;
-uniform float roughness : hint_range(0.04, 1.0) = 0.53;
-uniform float geometry_sheen : hint_range(0.0, 1.0) = 0.0;
-uniform float reflection_strength : hint_range(0.0, 1.0) = 0.22;
-uniform float reflection_distortion : hint_range(0.0, 0.15) = 0.052;
+uniform float clarity_deep : hint_range(0.0, 0.95) = 0.62;
+uniform float color_variation : hint_range(0.0, 1.0) = 0.08;
+uniform float light_gain : hint_range(0.1, 1.5) = 0.66;
+uniform float body_emission : hint_range(0.0, 1.2) = 0.36;
+uniform float roughness : hint_range(0.04, 1.0) = 0.64;
+uniform float geometry_sheen : hint_range(0.0, 1.0) = 0.55;
+uniform float reflection_strength : hint_range(0.0, 1.0) = 0.85;
+uniform float reflection_distortion : hint_range(0.0, 0.15) = 0.014;
 uniform sampler2D reflection_texture : source_color, filter_linear, repeat_disable;
 uniform mat4 reflection_matrix = mat4(1.0);
 uniform bool reflection_enabled = false;
@@ -114,7 +114,11 @@ vec4 interaction_waves(vec2 p) {
 }
 
 void vertex() {
-	vec2 point = VERTEX.xz;
+	// The lattice is translated to follow the traveller, but waves live in
+	// world space. Evaluate the swell at the undisplaced world XZ so the
+	// rendered surface, CPU buoyancy and ripple centres share one origin.
+	vec3 rest_world = (MODEL_MATRIX * vec4(VERTEX.x, 0.0, VERTEX.z, 1.0)).xyz;
+	vec2 point = rest_world.xz;
 	vec3 swell = base_waves(point);
 	vec4 interaction = interaction_waves(point);
 	vec3 wave = swell + interaction.xyz;
@@ -205,7 +209,11 @@ void fragment() {
 			// The mirror target has a transparent clear colour: alpha is exactly
 			// the silhouette coverage of real objects above the waterline.
 			float coverage = clamp(mirrored.a, 0.0, 1.0);
-			float fresnel = 0.58 + 0.42 * pow(1.0 - clamp(NORMAL.z, 0.0, 1.0), 2.0);
+			// Fresnel depends on the angle between the view ray and the wavy
+			// surface normal. A small floor keeps the room reflection legible
+			// under the diorama's elevated orthographic camera.
+			float ndv = clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);
+			float fresnel = max(0.18, 0.04 + 0.96 * pow(1.0 - ndv, 5.0));
 			reflection_emission += mirrored.rgb * reflection_strength * coverage * fresnel;
 			reflection_emission *= mix(vec3(1.0), transmit, atmosphere_strength);
 		}

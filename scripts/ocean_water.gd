@@ -20,9 +20,18 @@ const RIPPLE_LIFETIME := 4.2
 @export var ellipse_ratio := 0.82
 @export var water_level := 1.12
 @export var swell_strength := 1.0
-@export_range(0.0, 1.0) var geometry_sheen := 0.90
+@export_range(0.0, 1.0) var geometry_sheen := 0.55
 @export var shallow_color := Color("3bb8ab")
 @export var deep_color := Color("085c6b")
+@export_group("Optical Surface")
+@export_range(0.0, 0.8) var clarity_shallow := 0.22
+@export_range(0.0, 0.95) var clarity_deep := 0.62
+@export_range(0.0, 1.0) var color_variation := 0.08
+@export_range(0.1, 1.5) var light_gain := 0.66
+@export_range(0.0, 1.2) var body_emission := 0.36
+@export_range(0.04, 1.0) var roughness := 0.64
+@export_range(0.0, 1.0) var reflection_strength := 0.85
+@export_range(0.0, 0.15) var reflection_distortion := 0.014
 @export_group("Atmospheric Coupling")
 @export var atmosphere_strength := 0.0
 @export var atmosphere_tint := Color("#29485d")
@@ -149,16 +158,45 @@ func sample_normal(world_position: Vector3) -> Vector3:
 
 
 func sample_hull(world_position: Vector3, basis: Basis) -> Vector3:
+	return sample_hull_for_body(world_position, basis, null)
+
+
+func sample_hull_for_body(world_position: Vector3, basis: Basis, body: Node3D) -> Vector3:
 	var forward := -basis.z.normalized()
 	var right := basis.x.normalized()
-	var front := sample_height(world_position + forward * 0.62)
-	var back := sample_height(world_position - forward * 0.62)
-	var left := sample_height(world_position - right * 0.32)
-	var right_height := sample_height(world_position + right * 0.32)
+	var center_x := 0.0
+	var center_z := 0.0
+	var half_beam := 0.535
+	var half_length := 1.41
+	if body != null and is_instance_valid(body):
+		var center: Variant = body.get("hull_center_local")
+		if center is Vector2:
+			center_x = (center as Vector2).x
+			center_z = (center as Vector2).y
+		var measured_beam: Variant = body.get("hull_half_beam")
+		if measured_beam is float:
+			half_beam = measured_beam
+		var measured_length: Variant = body.get("hull_half_length")
+		if measured_length is float:
+			half_length = measured_length
+	var center_world := world_position + right * center_x - forward * center_z
+	var long_probe := half_length * 0.86
+	var beam_probe := half_beam * 0.68
+	var front := sample_height(center_world + forward * long_probe)
+	var back := sample_height(center_world - forward * long_probe)
+	var left := sample_height(center_world - right * beam_probe)
+	var right_height := sample_height(center_world + right * beam_probe)
 	var average := (front + back + left + right_height) * 0.25
-	var pitch := atan2(back - front, 1.24)
-	var roll := atan2(left - right_height, 0.64)
+	var pitch := atan2(back - front, long_probe * 2.0)
+	var roll := atan2(left - right_height, beam_probe * 2.0)
 	return Vector3(average, pitch, roll)
+
+
+func _hull_world_point(body: Node3D, local_xz: Vector2) -> Vector3:
+	var basis := body.global_transform.basis
+	var forward := -basis.z.normalized()
+	var right := basis.x.normalized()
+	return body.global_position + right * local_xz.x - forward * local_xz.y
 
 
 func _track_interactors(delta: float) -> void:
@@ -176,8 +214,14 @@ func _track_interactors(delta: float) -> void:
 			data["emit_distance"] = float(data["emit_distance"]) + travelled
 			if float(data["emit_distance"]) >= 0.26:
 				data["emit_distance"] = fmod(float(data["emit_distance"]), 0.26)
-				var forward := -body.global_transform.basis.z.normalized()
-				emit_ripple(current - forward * 0.48, 1.15 + speed_ratio * 0.40, 0.22 + speed_ratio * 0.32)
+				var wake_local := Vector2(0.0, 1.18)
+				var center: Variant = body.get("hull_center_local")
+				if center is Vector2:
+					wake_local.x = (center as Vector2).x
+				var stern: Variant = body.get("hull_stern_distance")
+				if stern is float:
+					wake_local.y = maxf((stern as float) - 0.16, 0.4)
+				emit_ripple(_hull_world_point(body, wake_local), 1.15 + speed_ratio * 0.40, 0.22 + speed_ratio * 0.32)
 		if body is CharacterBody3D and float(data["collision_cooldown"]) <= 0.0:
 			var character := body as CharacterBody3D
 			if character.get_slide_collision_count() > 0:
@@ -210,12 +254,14 @@ func _sync_static_uniforms() -> void:
 	# scene gets more of the swell-light response to keep wave motion legible.
 	var sheen := geometry_sheen * (0.42 if atmosphere_strength > 0.001 else 1.0)
 	_surface_material.set_shader_parameter("geometry_sheen", sheen)
-	if atmosphere_strength <= 0.001:
-		_surface_material.set_shader_parameter("roughness", 0.41)
-		_surface_material.set_shader_parameter("body_emission", 0.65)
-		_surface_material.set_shader_parameter("light_gain", 0.57)
-		_surface_material.set_shader_parameter("reflection_strength", 0.30)
-		_surface_material.set_shader_parameter("reflection_distortion", 0.028)
+	_surface_material.set_shader_parameter("clarity_shallow", clarity_shallow)
+	_surface_material.set_shader_parameter("clarity_deep", clarity_deep)
+	_surface_material.set_shader_parameter("color_variation", color_variation)
+	_surface_material.set_shader_parameter("roughness", roughness)
+	_surface_material.set_shader_parameter("body_emission", body_emission)
+	_surface_material.set_shader_parameter("light_gain", light_gain)
+	_surface_material.set_shader_parameter("reflection_strength", reflection_strength)
+	_surface_material.set_shader_parameter("reflection_distortion", reflection_distortion)
 	_surface_material.set_shader_parameter("atmosphere_strength", atmosphere_strength)
 	_surface_material.set_shader_parameter("atmosphere_tint", atmosphere_tint)
 	_surface_material.set_shader_parameter("atmosphere_sun_color", atmosphere_sun_color)

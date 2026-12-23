@@ -1,8 +1,8 @@
 shader_type spatial;
-// A real, opaque diorama beneath the lake surface. It is deliberately
-// unshaded: light reaching submerged stone is already filtered by the water,
-// and the drifting caustic web belongs to the stone rather than the surface.
-render_mode unshaded, cull_disabled, depth_draw_opaque;
+// Real sunken masonry, shaded unpolluted by aerial fog first. The transparent
+// pass at priority 9 places it after the atmospheric underlay (8) and before
+// the water surface (10), so the water itself filters and tints the stone.
+render_mode unshaded, cull_disabled, blend_mix, depth_draw_never;
 
 uniform vec4 stone_color : source_color = vec4(0.075, 0.26, 0.33, 1.0);
 uniform vec4 lit_color : source_color = vec4(0.14, 0.40, 0.46, 1.0);
@@ -55,7 +55,7 @@ void fragment() {
 	float rising = clamp((water_level - world_pos.y) / 2.15, 0.0, 1.0);
 	vec3 stone = mix(lit_color.rgb, stone_color.rgb, smoothstep(0.04, 0.92, rising));
 	stone *= (1.0 + tone + (grain - 0.5) * 0.12);
-	stone = mix(stone, stone * vec3(0.34, 0.48, 0.55), joints);
+	stone = mix(stone, stone * vec3(0.28, 0.34, 0.33), joints);
 
 	vec2 drift = vec2(ocean_time * 0.045, -ocean_time * 0.035);
 	vec2 sample_point = world_pos.xz * 1.22 + world_pos.y * vec2(0.31, -0.24);
@@ -64,7 +64,7 @@ void fragment() {
 	float web = pow(clamp(1.0 - abs(a - b) * 4.6, 0.0, 1.0), 3.0);
 	float exposed = 1.0 - smoothstep(0.42, 0.98, rising);
 	float caustics = web * exposed * caustic_strength * (1.0 - joints * 0.72);
-	vec3 color = stone + vec3(0.14, 0.62, 0.61) * caustics;
+	vec3 color = stone + vec3(0.52, 0.55, 0.24) * caustics;
 	// Moss gathers in the mortar and on lit horizontal courses.
 	float moss = smoothstep(0.66, 0.84, value_noise(world_pos.xz * 2.6 + vec2(3.7, 1.1)));
 	color = mix(color, vec3(0.085, 0.31, 0.24), moss * exposed * 0.24 * (1.0 - horizontal_face));

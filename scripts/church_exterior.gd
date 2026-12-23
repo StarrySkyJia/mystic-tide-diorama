@@ -178,7 +178,8 @@ func _build_base() -> void:
 	water.water_level = WATER_LEVEL
 	water.shallow_color = Color("39bfc9")
 	water.deep_color = Color("1b61a2")
-	water.atmosphere_strength = 1.0
+	# A light self-tint only; the corrected height-fog pass owns the air haze.
+	water.atmosphere_strength = 0.35
 	water.atmosphere_camera = CAMERA_POS
 	water.atmosphere_tint = Color("#29485d")
 	water.atmosphere_sun_color = Color("#ffb15a")
@@ -291,6 +292,8 @@ func _build_boat() -> void:
 	var initial_surface: float = water.call("sample_height", BOAT_SPAWN)
 	boat_visual.position.y = initial_surface - boat_root.global_position.y
 	water.call("register_interactor", boat_root, 0.72)
+	if camera:
+		camera.call("follow_body", boat_root)
 	# One low-cost shoal collider protects the facade and stair apron while the
 	# boat roams freely across the rest of the endless sea.
 	var shoal := StaticBody3D.new()
@@ -310,7 +313,7 @@ func _build_boat() -> void:
 func _update_boat(delta: float) -> void:
 	if boat_root == null or boat_visual == null or water == null:
 		return
-	var hull: Vector3 = water.call("sample_hull", boat_root.global_position, boat_root.global_transform.basis)
+	var hull: Vector3 = water.call("sample_hull_for_body", boat_root.global_position, boat_root.global_transform.basis, boat_root)
 	var signed_speed := float(boat_root.get("speed"))
 	var target_pitch := clampf(hull.y + signed_speed * 0.010, -0.18, 0.18)
 	var target_roll := clampf(hull.z, -0.16, 0.16)
