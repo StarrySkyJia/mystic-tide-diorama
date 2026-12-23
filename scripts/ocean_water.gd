@@ -7,6 +7,7 @@ extends MeshInstance3D
 const SURFACE_SHADER := preload("res://shaders/ocean_surface.gdshader")
 const SEABED_SHADER := preload("res://shaders/ocean_seabed.gdshader")
 const FOAM_TRAIL_SCRIPT := preload("res://scripts/ocean_foam_trail.gd")
+const CONTACT_FX_SCRIPT := preload("res://scripts/ocean_contact_fx.gd")
 const REFLECTION_RIG_SCRIPT := preload("res://scripts/ocean_reflection.gd")
 const WATER_RENDER_LAYER := 2
 const MAX_RIPPLES := 12
@@ -20,18 +21,24 @@ const RIPPLE_LIFETIME := 4.2
 @export var ellipse_ratio := 0.82
 @export var water_level := 1.12
 @export var swell_strength := 1.0
-@export_range(0.0, 1.0) var geometry_sheen := 0.55
+@export_range(0.0, 1.0) var geometry_sheen := 0.76
 @export var shallow_color := Color("3bb8ab")
 @export var deep_color := Color("085c6b")
 @export_group("Optical Surface")
-@export_range(0.0, 0.8) var clarity_shallow := 0.22
+@export_range(0.0, 0.8) var clarity_shallow := 0.19
 @export_range(0.0, 0.95) var clarity_deep := 0.62
-@export_range(0.0, 1.0) var color_variation := 0.08
-@export_range(0.1, 1.5) var light_gain := 0.66
-@export_range(0.0, 1.2) var body_emission := 0.36
-@export_range(0.04, 1.0) var roughness := 0.64
+@export_range(0.0, 1.0) var color_variation := 0.04
+@export_range(0.1, 1.5) var light_gain := 0.82
+@export_range(0.0, 1.2) var body_emission := 0.14
+@export_range(0.04, 1.0) var roughness := 0.22
 @export_range(0.0, 1.0) var reflection_strength := 0.85
 @export_range(0.0, 0.15) var reflection_distortion := 0.014
+@export_range(0.0, 2.0) var detail_strength := 1.0
+@export_range(0.0, 5.0) var glint_strength := 2.4
+@export_range(0.0, 2.0) var sky_reflection_strength := 0.82
+@export_range(0.0, 1.0) var crest_scatter_strength := 0.24
+@export var sky_reflection_color := Color(0.47, 0.72, 0.91)
+@export var sky_horizon_color := Color(0.14, 0.45, 0.56)
 @export_group("Atmospheric Coupling")
 @export var atmosphere_strength := 0.0
 @export var atmosphere_tint := Color("#29485d")
@@ -47,6 +54,7 @@ var _seabed_material: ShaderMaterial
 var _surface_mesh: MeshInstance3D
 var _seabed_floor: MeshInstance3D
 var _foam: MultiMeshInstance3D
+var _contact_fx: Node3D
 var _reflection_rig: Node
 var _ripple_data := PackedVector4Array()
 var _ripple_params := PackedVector4Array()
@@ -55,6 +63,10 @@ var _next_ripple := 0
 var _time := 0.0
 var _surface_center := Vector2.ZERO
 var _ripple_uniforms_dirty := true
+var _sun_light: DirectionalLight3D
+var _sun_direction := Vector3(-0.311479, 0.809017, 0.498470)
+var _sun_radiance := Vector3(0.7483, 0.6953, 0.8082)
+var _view_direction := Vector3(0.5920, 0.4524, 0.6578)
 
 
 func _ready() -> void:
@@ -87,9 +99,14 @@ func _ready() -> void:
 	_foam.ocean = self
 	_foam.layers = layers
 	add_child(_foam)
+	_contact_fx = CONTACT_FX_SCRIPT.new()
+	_contact_fx.set("ocean", self)
+	_contact_fx.set("layers", layers)
+	add_child(_contact_fx)
 	_reflection_rig = REFLECTION_RIG_SCRIPT.new()
 	add_child(_reflection_rig)
 	_reflection_rig.call("setup", self)
+	_bind_sun_light()
 	_sync_static_uniforms()
 	_sync_wave_uniforms()
 	_follow_traveler(true)
@@ -101,6 +118,7 @@ func _process(delta: float) -> void:
 	_time += delta
 	_follow_traveler()
 	_update_ripple_sources(delta)
+	_sync_scene_light()
 	_track_interactors(delta)
 	_sync_wave_uniforms()
 
@@ -123,6 +141,8 @@ func register_interactor(body: Node3D, _interaction_radius := 0.72) -> void:
 	})
 	if _foam:
 		_foam.call("track_boat", body)
+	if _contact_fx:
+		_contact_fx.call("track_boat", body)
 	_follow_traveler(true)
 
 
@@ -225,7 +245,12 @@ func _track_interactors(delta: float) -> void:
 		if body is CharacterBody3D and float(data["collision_cooldown"]) <= 0.0:
 			var character := body as CharacterBody3D
 			if character.get_slide_collision_count() > 0:
-				emit_ripple(current, 1.55, 1.0)
+				var hit := character.get_slide_collision(0)
+				var hit_point := hit.get_position()
+				var hit_normal := hit.get_normal()
+				emit_ripple(hit_point, 1.55, 1.0)
+				if _contact_fx:
+					_contact_fx.call("emit_impact", hit_point, hit_normal, 1.0 + speed_ratio * 0.65)
 				data["collision_cooldown"] = 0.55
 
 
@@ -262,6 +287,12 @@ func _sync_static_uniforms() -> void:
 	_surface_material.set_shader_parameter("light_gain", light_gain)
 	_surface_material.set_shader_parameter("reflection_strength", reflection_strength)
 	_surface_material.set_shader_parameter("reflection_distortion", reflection_distortion)
+	_surface_material.set_shader_parameter("detail_strength", detail_strength)
+	_surface_material.set_shader_parameter("glint_strength", glint_strength)
+	_surface_material.set_shader_parameter("sky_reflection_strength", sky_reflection_strength)
+	_surface_material.set_shader_parameter("crest_scatter_strength", crest_scatter_strength)
+	_surface_material.set_shader_parameter("sky_color", sky_reflection_color)
+	_surface_material.set_shader_parameter("horizon_color", sky_horizon_color)
 	_surface_material.set_shader_parameter("atmosphere_strength", atmosphere_strength)
 	_surface_material.set_shader_parameter("atmosphere_tint", atmosphere_tint)
 	_surface_material.set_shader_parameter("atmosphere_sun_color", atmosphere_sun_color)
@@ -276,12 +307,43 @@ func _sync_static_uniforms() -> void:
 func _sync_wave_uniforms() -> void:
 	if _surface_material:
 		_surface_material.set_shader_parameter("ocean_time", _time)
+		_surface_material.set_shader_parameter("sun_direction", _sun_direction)
+		_surface_material.set_shader_parameter("sun_radiance", _sun_radiance)
+		_surface_material.set_shader_parameter("view_direction", _view_direction)
 		if _ripple_uniforms_dirty:
 			_surface_material.set_shader_parameter("ripple_data", _ripple_data)
 			_surface_material.set_shader_parameter("ripple_params", _ripple_params)
 			_ripple_uniforms_dirty = false
 	if _seabed_material:
 		_seabed_material.set_shader_parameter("ocean_time", _time)
+
+
+func _bind_sun_light() -> void:
+	if not is_inside_tree():
+		return
+	var strongest: DirectionalLight3D = null
+	var best_energy := 0.0
+	for node in get_tree().root.find_children("*", "DirectionalLight3D", true, false):
+		var light := node as DirectionalLight3D
+		if light.visible and light.light_energy > best_energy:
+			best_energy = light.light_energy
+			strongest = light
+	_sun_light = strongest
+	if _sun_light:
+		_sync_scene_light()
+
+
+func _sync_scene_light() -> void:
+	if _sun_light == null or not is_instance_valid(_sun_light):
+		_bind_sun_light()
+	if _sun_light and is_instance_valid(_sun_light):
+		_sun_direction = _sun_light.global_transform.basis.z.normalized()
+		_sun_radiance = Vector3(_sun_light.light_color.r, _sun_light.light_color.g, _sun_light.light_color.b) * _sun_light.light_energy
+	var camera := get_viewport().get_camera_3d()
+	if camera:
+		# Orthographic rays share the camera basis; this is the direction from
+		# a water fragment toward the viewer.
+		_view_direction = camera.global_transform.basis.z.normalized()
 
 
 func _base_displacement(point: Vector2) -> float:
@@ -293,10 +355,10 @@ func _base_displacement(point: Vector2) -> float:
 	)
 	var q := point + warp * 0.92
 	var envelope := 0.87 + 0.13 * sin(q.x * 0.27 - q.y * 0.19 + _time * 0.23)
-	var height := sin(q.dot(Vector2(0.864, 0.503)) * 0.8727 + _time * 0.72) * 0.120 * envelope
-	height += sin(q.dot(Vector2(-0.359, 0.933)) * 1.3659 + _time * 0.96) * 0.055
-	height += sin(q.dot(Vector2(0.200, -0.980)) * 2.2440 + _time * 1.22) * 0.024
-	height += sin(q.dot(Vector2(-0.925, -0.380)) * 3.8079 + _time * 1.55) * 0.010
+	var height := sin(q.dot(Vector2(0.864, 0.503)) * 0.8727 + _time * 0.62) * 0.160 * envelope
+	height += sin(q.dot(Vector2(-0.359, 0.933)) * 1.3659 + _time * 0.88) * 0.076
+	height += sin(q.dot(Vector2(0.200, -0.980)) * 2.2440 + _time * 1.16) * 0.033
+	height += sin(q.dot(Vector2(-0.925, -0.380)) * 3.8079 + _time * 1.48) * 0.014
 	return height
 
 

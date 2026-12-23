@@ -33,6 +33,8 @@ func _run() -> void:
 	_check(surface_code.contains("EMISSION = reflection_emission") and surface_code.contains("ROUGHNESS = roughness") and surface_code.contains("body_emission"), "filtered body light, roughness and reflections are separate controls")
 	_check(surface_code.contains("v_elevation = wave.x") and surface_code.contains("mix(1.0, 0.75 + 0.43 * swell_light, geometry_sheen)"), "lit swell shoulders and troughs come from displaced vertex height")
 	_check(float((surface.material_override as ShaderMaterial).get_shader_parameter("geometry_sheen")) > 0.1, "main scene enables geometric swell shading")
+	_check(surface_code.contains("reflected_eye") and surface_code.contains("distribution") and surface_code.contains("micro_wave_slope") and surface_code.contains("sky_reflection_strength"), "reflections, GGX highlights and sky light are driven by the wave normal")
+	_check(float((surface.material_override as ShaderMaterial).get_shader_parameter("roughness")) <= 0.3 and float((surface.material_override as ShaderMaterial).get_shader_parameter("glint_strength")) > 0.0 and float((surface.material_override as ShaderMaterial).get_shader_parameter("sky_reflection_strength")) > 0.1, "main water uses the tuned polished dielectric response")
 	_check(seabed_code.contains("ALBEDO = sand") and seabed_code.contains("bed_height") and surface_code.contains("mix(clarity_shallow, clarity_deep"), "procedural seabed stays visible through filtered transparent water")
 	var point := Vector3(11.0, 0.0, 5.0)
 	var probes: Array[Vector3] = [point, Vector3(6.0, 0.0, 5.0), Vector3(0.0, 0.0, 8.0), Vector3(-8.0, 0.0, 4.0), Vector3(3.0, 0.0, -4.0)]
@@ -56,6 +58,10 @@ func _run() -> void:
 	var resting_surface := resting_hull.x
 	var resting_gap := boat_visual.global_position.y - resting_surface
 	_check(absf(resting_gap) < 0.04, "boat visual sits on the sampled ocean surface")
+	var contact := water.get("_contact_fx") as Node3D
+	var foam := water.get("_foam") as MultiMeshInstance3D
+	var rest_contact: Dictionary = contact.call("get_contact_summary")
+	_check(bool(rest_contact["scanned"]) and int(rest_contact["shore_sites"]) >= 100 and int(rest_contact["crest_lifted_sites"]) > 0 and int(rest_contact["spray_capacity"]) == 224, "real collision contours feed moving shoreline surf while the hull is moored")
 	var lattice_before_follow := lattice.global_position
 	var start := boat.global_position
 	Input.action_press("boat_forward")
@@ -64,24 +70,20 @@ func _run() -> void:
 	Input.action_release("boat_forward")
 	_check(boat.global_position.distance_to(start) > 0.5, "boat sailing")
 	_check(lattice.global_position.x != lattice_before_follow.x or lattice.global_position.z != lattice_before_follow.z, "wave lattice follows the moving boat")
+	var wake_now: Dictionary = foam.call("get_wake_summary")
+	var left_quads := int(wake_now["left_quads"])
+	var right_quads := int(wake_now["right_quads"])
+	var ribbon_quads := int(wake_now["ribbon_quads"])
+	var sailing_contact: Dictionary = contact.call("get_contact_summary")
+	_check(left_quads >= 4 and right_quads >= 4 and absi(left_quads - right_quads) <= 2 and ribbon_quads == left_quads + right_quads, "one continuous stern ribbon per quarter, emitted in matched pairs")
+	_check(int(sailing_contact["spray_active"]) >= 4, "sailing hull throws real bow spray")
 	await create_timer(0.75).timeout
 	var sailing_hull: Vector3 = water.call("sample_hull", boat.global_position, boat.global_transform.basis)
 	var sailing_surface := sailing_hull.x
 	var sailing_gap := boat_visual.global_position.y - sailing_surface
 	_check(absf(sailing_gap) < 0.04, "moored boat hull follows the surface after sailing")
-	var foam := water.get("_foam") as MultiMeshInstance3D
-	var living_foam := 0
-	var lip_strands := 0
-	var prop_wash := 0
-	for particle in foam.get("_particles"):
-		if bool(particle["alive"]):
-			living_foam += 1
-			if absf(float(particle["kind"]) - 0.12) < 0.001:
-				lip_strands += 1
-			elif absf(float(particle["kind"]) - 0.54) < 0.001:
-				prop_wash += 1
-	_check(living_foam >= 16 and lip_strands >= 4 and prop_wash >= 4, "persistent outer lip filaments and translucent prop wash")
-	_check(foam.multimesh.use_custom_data and foam.multimesh.mesh.get_surface_count() == 1 and (foam.material_override as ShaderMaterial).shader.get_code().contains("fbm"), "wake uses shader-eroded ribbons on world-space quads, not sprite dots")
+	var foam_code := (foam.material_override as ShaderMaterial).shader.get_code()
+	_check(foam.multimesh.use_custom_data and foam.multimesh.mesh.get_surface_count() == 1 and foam_code.contains("foam_fbm") and foam_code.contains("solid_core") and foam_code.contains("shoulder_alpha"), "wake uses shader-eroded ribbons with a crisp core and translucent shoulder, not sprite dots")
 	water.call("emit_ripple", point, 1.35, 1.3)
 	await create_timer(0.22).timeout
 	var interaction_height: float = water.call("sample_interaction_displacement", point)
@@ -111,8 +113,10 @@ func _run() -> void:
 		" tile=", bounds.size, " lattice_shift=", center,
 		" max_height_delta=", snappedf(max_height_delta, 0.0001),
 		" normal_delta=", snappedf(normal_0.distance_to(normal_1), 0.0001),
-		" living_foam=", living_foam,
-		" lip_strands=", lip_strands, " prop_wash=", prop_wash,
+		" wake_ribbons=", ribbon_quads, " left=", left_quads, " right=", right_quads,
+		" shore_sites=", rest_contact["shore_sites"],
+		" crest_lifted_sites=", rest_contact["crest_lifted_sites"],
+		" sailing_spray=", sailing_contact["spray_active"],
 		" resting_gap=", snappedf(resting_gap, 0.0001),
 		" sailing_gap=", snappedf(sailing_gap, 0.0001),
 		" interaction_height=", snappedf(interaction_height, 0.0001),

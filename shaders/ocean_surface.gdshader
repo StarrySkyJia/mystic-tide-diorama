@@ -1,6 +1,7 @@
 shader_type spatial;
-// Lit, translucent dielectric. The vertex stage carries real swell; the
-// fragment stage carries soft colour depth, object shadows and a planar mirror.
+// Lit, translucent dielectric. The vertex stage carries the travelling swell;
+// fragment normals add wind ripples below one grid cell. Both feed the real
+// GGX sun glint, Fresnel sky light and planar object mirror.
 render_mode blend_mix, depth_draw_never, cull_disabled, specular_schlick_ggx;
 
 uniform vec4 shallow_color : source_color = vec4(0.23, 0.72, 0.67, 1.0);
@@ -10,15 +11,24 @@ uniform float swell_strength = 1.0;
 uniform float water_level = 1.12;
 uniform float inner_radius = 10.58;
 uniform float ellipse_ratio = 0.82;
-uniform float clarity_shallow : hint_range(0.0, 0.8) = 0.22;
+uniform float clarity_shallow : hint_range(0.0, 0.8) = 0.19;
 uniform float clarity_deep : hint_range(0.0, 0.95) = 0.62;
-uniform float color_variation : hint_range(0.0, 1.0) = 0.08;
-uniform float light_gain : hint_range(0.1, 1.5) = 0.66;
-uniform float body_emission : hint_range(0.0, 1.2) = 0.36;
-uniform float roughness : hint_range(0.04, 1.0) = 0.64;
-uniform float geometry_sheen : hint_range(0.0, 1.0) = 0.55;
+uniform float color_variation : hint_range(0.0, 1.0) = 0.04;
+uniform float light_gain : hint_range(0.1, 1.5) = 0.82;
+uniform float body_emission : hint_range(0.0, 1.2) = 0.14;
+uniform float roughness : hint_range(0.04, 1.0) = 0.22;
+uniform float geometry_sheen : hint_range(0.0, 1.0) = 0.76;
 uniform float reflection_strength : hint_range(0.0, 1.0) = 0.85;
 uniform float reflection_distortion : hint_range(0.0, 0.15) = 0.014;
+uniform float detail_strength : hint_range(0.0, 2.0) = 1.0;
+uniform float glint_strength : hint_range(0.0, 5.0) = 2.4;
+uniform float sky_reflection_strength : hint_range(0.0, 2.0) = 0.82;
+uniform float crest_scatter_strength : hint_range(0.0, 1.0) = 0.24;
+uniform vec4 sky_color : source_color = vec4(0.47, 0.72, 0.91, 1.0);
+uniform vec4 horizon_color : source_color = vec4(0.14, 0.45, 0.56, 1.0);
+uniform vec3 sun_direction = vec3(-0.311479, 0.809017, 0.498470);
+uniform vec3 sun_radiance = vec3(0.7483, 0.6953, 0.8082);
+uniform vec3 view_direction = vec3(0.5920, 0.4524, 0.6578);
 uniform sampler2D reflection_texture : source_color, filter_linear, repeat_disable;
 uniform mat4 reflection_matrix = mat4(1.0);
 uniform bool reflection_enabled = false;
@@ -41,6 +51,7 @@ varying float v_depth;
 varying float v_foam;
 varying vec2 v_slope;
 varying float v_elevation;
+varying vec3 v_wave_normal;
 
 float bed_height(vec2 p) {
 	float r = length(vec2(p.x / inner_radius, p.y / (inner_radius * ellipse_ratio)));
@@ -62,25 +73,25 @@ vec3 base_waves(vec2 p) {
 	float frequency = 0.8727;
 	float envelope = 0.87 + 0.13 * sin(q.x * 0.27 - q.y * 0.19 + t * 0.23);
 	float envelope_gradient = 0.13 * 0.27 * cos(q.x * 0.27 - q.y * 0.19 + t * 0.23);
-	float phase = dot(q, direction) * frequency + t * 0.72;
-	result.x += sin(phase) * 0.120 * envelope;
-	result.yz += direction * (cos(phase) * frequency * 0.120 * envelope);
-	result.yz += vec2(envelope_gradient, -envelope_gradient * 0.70) * sin(phase) * 0.120;
+	float phase = dot(q, direction) * frequency + t * 0.62;
+	result.x += sin(phase) * 0.160 * envelope;
+	result.yz += direction * (cos(phase) * frequency * 0.160 * envelope);
+	result.yz += vec2(envelope_gradient, -envelope_gradient * 0.70) * sin(phase) * 0.160;
 	direction = vec2(-0.359, 0.933);
 	frequency = 1.3659;
-	phase = dot(q, direction) * frequency + t * 0.96;
-	result.x += sin(phase) * 0.055;
-	result.yz += direction * (cos(phase) * frequency * 0.055);
+	phase = dot(q, direction) * frequency + t * 0.88;
+	result.x += sin(phase) * 0.076;
+	result.yz += direction * (cos(phase) * frequency * 0.076);
 	direction = vec2(0.200, -0.980);
 	frequency = 2.2440;
-	phase = dot(q, direction) * frequency + t * 1.22;
-	result.x += sin(phase) * 0.024;
-	result.yz += direction * (cos(phase) * frequency * 0.024);
+	phase = dot(q, direction) * frequency + t * 1.16;
+	result.x += sin(phase) * 0.033;
+	result.yz += direction * (cos(phase) * frequency * 0.033);
 	direction = vec2(-0.925, -0.380);
 	frequency = 3.8079;
-	phase = dot(q, direction) * frequency + t * 1.55;
-	result.x += sin(phase) * 0.010;
-	result.yz += direction * (cos(phase) * frequency * 0.010);
+	phase = dot(q, direction) * frequency + t * 1.48;
+	result.x += sin(phase) * 0.014;
+	result.yz += direction * (cos(phase) * frequency * 0.014);
 	return result * swell_strength;
 }
 
@@ -125,7 +136,8 @@ void vertex() {
 	v_foam = interaction.w;
 	v_elevation = wave.x;
 	VERTEX.y = wave.x;
-	NORMAL = normalize(vec3(-wave.y, 1.0, -wave.z));
+	v_wave_normal = normalize(vec3(-wave.y, 1.0, -wave.z));
+	NORMAL = v_wave_normal;
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	v_slope = wave.yz;
 	v_depth = max(0.0, water_level - bed_height(world_pos.xz));
@@ -160,15 +172,50 @@ float organic_field(vec2 p, float t) {
 	return smoothstep(0.22, 0.78, signal);
 }
 
+// Analytic wind ripples (0.24 .. 1.0 m wavelength). They perturb each
+// fragment's normal below the buoyant geometry grid, giving the sea small
+// real slopes for GGX glints and Fresnel instead of painting highlights on.
+vec2 micro_wave_slope(vec2 p, float t) {
+	vec2 slope = vec2(0.0);
+	vec2 direction = normalize(vec2(-0.30, -0.954));
+	float phase = dot(p, direction) * 6.30 + t * 1.90 + 0.4;
+	slope += direction * (cos(phase) * 0.122);
+	direction = normalize(vec2(-0.78, -0.626));
+	phase = dot(p, direction) * 8.10 + t * 2.35 + 1.7;
+	slope += direction * (cos(phase) * 0.101);
+	direction = normalize(vec2(-0.976, 0.218));
+	phase = dot(p, direction) * 10.40 + t * 2.85 + 2.2;
+	slope += direction * (cos(phase) * 0.084);
+	direction = normalize(vec2(-0.16, -0.987));
+	phase = dot(p, direction) * 12.80 + t * 3.30 + 4.1;
+	slope += direction * (cos(phase) * 0.094);
+	direction = normalize(vec2(0.53, -0.848));
+	phase = dot(p, direction) * 15.70 + t * 3.85 + 5.3;
+	slope += direction * (cos(phase) * 0.076);
+	direction = normalize(vec2(-0.67, -0.742));
+	phase = dot(p, direction) * 18.90 + t * 4.45 + 0.9;
+	slope += direction * (cos(phase) * 0.065);
+	direction = normalize(vec2(0.26, -0.966));
+	phase = dot(p, direction) * 22.40 + t * 5.05 + 3.4;
+	slope += direction * (cos(phase) * 0.057);
+	direction = normalize(vec2(-0.94, -0.342));
+	phase = dot(p, direction) * 26.00 + t * 5.70 + 2.8;
+	slope += direction * (cos(phase) * 0.046);
+	return slope;
+}
+
 void fragment() {
 	vec2 p = world_pos.xz;
+	vec2 wind_slope = micro_wave_slope(p, ocean_time) * detail_strength;
+	vec3 world_normal = normalize(vec3(-v_slope.x - wind_slope.x, 1.0, -v_slope.y - wind_slope.y));
+	NORMAL = normalize((VIEW_MATRIX * vec4(world_normal, 0.0)).xyz);
 	float geometric_depth = smoothstep(0.28, 2.70, v_depth);
 	float field = organic_field(p, ocean_time);
 	// The optical body mixes geometric shoal depth with irregular slow currents,
 	// so shallow water remains readable rather than becoming a flat coloured lid.
 	float optical_depth = clamp(mix(geometric_depth, field, color_variation), 0.0, 1.0);
 	vec3 color = mix(shallow_color.rgb, deep_color.rgb, optical_depth);
-	color *= 0.94 + 0.12 * field;
+	color *= 0.97 + 0.06 * field;
 	// Lift the lit shoulders of real displaced swells and cool their troughs.
 	// This reads the vertex height and slope, not a scrolling water texture.
 	float swell_light = smoothstep(-0.15, 0.17, v_elevation);
@@ -178,9 +225,35 @@ void fragment() {
 	float alpha = mix(clarity_shallow, clarity_deep, optical_depth * 0.82 + field * 0.18);
 	alpha = clamp(alpha + foam * 0.16, 0.0, 0.92);
 	// Filtered light inside the transparent body stays cooler than the raw
-	// pigment. This is intentionally separate from the planar room reflection.
+	// pigment. Sun glints are computed from the perturbed normal against the
+	// scene's strongest DirectionalLight3D, not from a screen-space texture.
 	vec3 reflection_emission = color * vec3(0.90, 0.98, 1.20) * body_emission;
-	reflection_emission += vec3(0.055, 0.135, 0.145) * swell_light * sqrt(swell_light) * geometry_sheen;
+	float crest = smoothstep(0.055, 0.245, v_elevation);
+	reflection_emission += vec3(0.08, 0.34, 0.33) * crest * crest * crest_scatter_strength;
+	vec3 eye = normalize(view_direction);
+	float ndv_world = max(dot(world_normal, eye), 0.001);
+	vec3 sun_light_direction = normalize(sun_direction);
+	vec3 half_vector = normalize(eye + sun_light_direction);
+	float ndl = max(dot(world_normal, sun_light_direction), 0.0);
+	float ndh = max(dot(world_normal, half_vector), 0.0);
+	float vdh = max(dot(eye, half_vector), 0.0);
+	float alpha_ggx = max(roughness * roughness, 0.015);
+	float alpha_squared = alpha_ggx * alpha_ggx;
+	float ggx_denom = ndh * ndh * (alpha_squared - 1.0) + 1.0;
+	float distribution = alpha_squared / max(3.14159265 * ggx_denom * ggx_denom, 0.00001);
+	float k_ggx = alpha_ggx * 0.5;
+	float visibility = (ndl / max(ndl * (1.0 - k_ggx) + k_ggx, 0.001)) * (ndv_world / max(ndv_world * (1.0 - k_ggx) + k_ggx, 0.001));
+	float sun_fresnel = 0.035 + 0.965 * pow(1.0 - vdh, 5.0);
+	float sun_specular = distribution * visibility * sun_fresnel / max(4.0 * ndv_world, 0.001);
+	reflection_emission += sun_radiance * clamp(sun_specular, 0.0, 8.0) * glint_strength;
+	// Fresnel sky light separates brighter lit slopes from cool troughs. The
+	// horizon term supplies a soft directional glow around the same sun.
+	vec3 reflected_eye = reflect(-eye, world_normal);
+	float sky_blend = smoothstep(-0.05, 0.72, reflected_eye.y);
+	vec3 sky_radiance = mix(horizon_color.rgb, sky_color.rgb, sky_blend);
+	sky_radiance += sun_radiance * pow(max(dot(reflected_eye, sun_light_direction), 0.0), 16.0) * 0.38;
+	float sky_fresnel = 0.035 + 0.965 * pow(1.0 - ndv_world, 5.0);
+	reflection_emission += sky_radiance * sky_reflection_strength * sky_fresnel;
 	vec3 transmit = vec3(1.0);
 	if (atmosphere_strength > 0.001) {
 		vec3 ray = world_pos - atmosphere_camera;
