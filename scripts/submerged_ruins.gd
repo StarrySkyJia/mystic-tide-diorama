@@ -1,9 +1,9 @@
 extends Node3D
 
 ## The drowned foundation is genuine geometry below the waterline. It sits on
-## layer 4 so the main camera sees it through the translucent surface, while
-## the mirror camera (layer 1) does not duplicate it in the reflection pass.
-## Drawn after aerial fog, then filtered by the transparent ocean on top.
+## layer 4 so the main camera sees it through the translucent tide volume,
+## while the mirror camera (layer 1) does not duplicate it in reflection.
+## Drawn after the painted sea, then filtered by the translucent column.
 
 const RUIN_SHADER := preload("res://shaders/submerged_ruins.gdshader")
 const RUIN_LAYER := 1 << 3
@@ -27,7 +27,9 @@ func _ready() -> void:
 func _material(color: Color, lit: Color, masonry: float, caustics: float, glow: float = 0.0) -> ShaderMaterial:
 	var material := ShaderMaterial.new()
 	material.shader = RUIN_SHADER
-	material.render_priority = 9
+	# After the endless surface (10) so this stone remains the material seen
+	# through the translucent raised tide volume (13), before its cool veil.
+	material.render_priority = 11
 	material.set_shader_parameter("stone_color", color)
 	material.set_shader_parameter("lit_color", lit)
 	material.set_shader_parameter("water_level", water_level)

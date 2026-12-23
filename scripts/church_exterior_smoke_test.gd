@@ -23,6 +23,7 @@ func _run() -> void:
 	var camera := scene.get_node_or_null("ExteriorCamera") as Camera3D
 	var facade := scene.find_child("Facade", true, false) as MeshInstance3D
 	var sea := scene.get_node_or_null("ExteriorPixelWater") as MeshInstance3D
+	var tide := scene.get_node_or_null("ExteriorTideVolume") as MeshInstance3D
 	var fog := scene.find_child("ExteriorHeightFog", true, false) as MeshInstance3D
 	var boat := scene.get("boat_root") as CharacterBody3D
 	assert(asset != null and camera != null and facade != null and sea != null, "asset, camera, facade and water exist")
@@ -31,6 +32,12 @@ func _run() -> void:
 	assert(scene.find_child("RoseWindowGlass", true, false) == null, "no procedural replacement rose window")
 	assert(facade.material_override is ShaderMaterial, "source stained glass uses semantic glow")
 	assert(sea.material_override is ShaderMaterial, "pixel water shader active")
+	assert(tide != null and tide.material_override is ShaderMaterial, "translucent tide volume is present")
+	assert(absf(float(tide.call("get_depth")) - 3.40) < 0.001, "tide column extends from raised surface to deep floor")
+	var tide_material := tide.material_override as ShaderMaterial
+	assert(tide_material.shader.resource_path == "res://shaders/exterior_tide_volume.gdshader", "depth column uses its own noise-tide shader")
+	assert(float(tide_material.get_shader_parameter("top_opacity")) < 0.8, "surface lets the drowned masonry show through")
+	assert(sea.water_level > 1.5 and boat.global_position.y > sea.water_level, "boat spawn follows the raised tide")
 	var mesh_count := _count_meshes(asset)
 	var triangle_count := _count_triangles(asset)
 	var null_materials := _null_material_paths(scene)

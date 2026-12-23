@@ -6,6 +6,9 @@ extends Node3D
 
 const MODEL_SCENE := preload("res://assets/church_exterior/church_exterior_pixel.glb")
 const WATER_SURFACE_SCRIPT := preload("res://scripts/ocean_water.gd")
+const FULL_SEA_SHADER := preload("res://shaders/exterior_full_sea.gdshader")
+const FULL_SEA_NOISE := preload("res://assets/church_exterior/tide_noise_map.png")
+const TIDE_VOLUME_SCRIPT := preload("res://scripts/exterior_tide_volume.gd")
 const ORBIT_CAMERA := preload("res://scripts/orbit_camera.gd")
 const SCENE_SWITCHER_SCRIPT := preload("res://scripts/scene_switcher.gd")
 const WATER_COLOR_CONTROLS_SCRIPT := preload("res://scripts/water_color_controls.gd")
@@ -15,11 +18,14 @@ const BOAT_CONTROLLER_SCRIPT := preload("res://scripts/boat_controller.gd")
 const BOAT_MODEL := preload("res://assets/mystic_boat_pixel.glb")
 const MODEL_SCALE := 11.0
 const MODEL_ROOT_POS := Vector3(0.0, 4.34, 0.0)
-const CAMERA_POS := Vector3(18.6, 17.2, 21.2)
-const CAMERA_TARGET := Vector3(0.0, 3.60, 0.0)
+const WATER_LEVEL := 1.72
+const TIDE_FLOOR_LEVEL := -1.68
+const TIDE_CENTER := Vector2(-0.40, 0.0)
+const TIDE_RADII := Vector2(10.0, 8.2)
+const CAMERA_POS := Vector3(18.6, 17.82, 21.2)
+const CAMERA_TARGET := Vector3(0.0, 2.35, 0.0)
 const CAMERA_SIZE := 16.5
-const WATER_LEVEL := 1.10
-const BOAT_SPAWN := Vector3(-5.20, 1.23, 3.60)
+const BOAT_SPAWN := Vector3(-5.20, 1.85, 3.60)
 const BOAT_SPAWN_YAW := PI + 0.42
 const BOAT_MODEL_SCALE := 0.29
 const INK := Color("#0c1420")
@@ -30,6 +36,7 @@ var ruins_root: Node3D
 var camera: Camera3D
 var facade_mesh: MeshInstance3D
 var water
+var tide_volume
 var boat_root: CharacterBody3D
 var boat_visual: Node3D
 var jellies: Array[Dictionary] = []
@@ -77,6 +84,9 @@ func _process(delta: float) -> void:
 	time += delta
 	if submerged_ruins:
 		submerged_ruins.call("set_ocean_time", time)
+	if tide_volume:
+		tide_volume.call("set_ocean_time", time)
+		tide_volume.call("sync_from_water", water)
 	_update_boat(delta)
 	for data in jellies:
 		var jelly := data["node"] as MeshInstance3D
@@ -185,12 +195,32 @@ func _build_base() -> void:
 	water.atmosphere_sun_color = Color("#ffb15a")
 	water.atmosphere_density = 0.17
 	water.atmosphere_falloff = 0.55
-	water.atmosphere_ground = 1.10
+	water.atmosphere_ground = WATER_LEVEL
 	add_child(water)
+	# Keep the shared wave engine, buoyancy and foam trail, but paint the
+	# exterior's whole surface in the temple's stepped pixel-tide palette.
+	var surface := water.get("_surface_material") as ShaderMaterial
+	surface.shader = FULL_SEA_SHADER
+	surface.set_shader_parameter("pixel_cells", 9.0)
+	surface.set_shader_parameter("tide_shift", 0.08)
+	surface.set_shader_parameter("wave_noise", FULL_SEA_NOISE)
+	surface.set_shader_parameter("foam_amount", 0.32)
+	surface.set_shader_parameter("sparkle_amount", 0.055)
+	water.call("_sync_static_uniforms")
+	water.call("_sync_wave_uniforms")
 	submerged_ruins = SUBMERGED_RUINS_SCRIPT.new()
 	submerged_ruins.name = "DrownedRuinFoundation"
 	submerged_ruins.set("water_level", WATER_LEVEL)
 	add_child(submerged_ruins)
+	# A translucent water column gives the endless tide a readable depth
+	# around the facade: raised surface above, deep graded cut face below.
+	tide_volume = TIDE_VOLUME_SCRIPT.new()
+	tide_volume.set("surface_level", WATER_LEVEL)
+	tide_volume.set("floor_level", TIDE_FLOOR_LEVEL)
+	tide_volume.set("center_xz", TIDE_CENTER)
+	tide_volume.set("tide_radii", TIDE_RADII)
+	add_child(tide_volume)
+	tide_volume.call("sync_from_water", water)
 
 
 func _build_models() -> void:
@@ -318,9 +348,11 @@ func _update_boat(delta: float) -> void:
 	var target_pitch := clampf(hull.y + signed_speed * 0.010, -0.18, 0.18)
 	var target_roll := clampf(hull.z, -0.16, 0.16)
 	var target_local_height := hull.x - boat_root.global_position.y
-	_bob_velocity += ((target_local_height - boat_visual.position.y) * 30.0 - _bob_velocity * 8.0) * delta
-	_boat_pitch_velocity += ((target_pitch - boat_visual.rotation.x) * 24.0 - _boat_pitch_velocity * 7.0) * delta
-	_boat_roll_velocity += ((target_roll - boat_visual.rotation.z) * 24.0 - _boat_roll_velocity * 7.0) * delta
+	# Spring near critical damping so the hull settles onto new water within
+	# ~0.4 s instead of ringing after the wake passes.
+	_bob_velocity += ((target_local_height - boat_visual.position.y) * 30.0 - _bob_velocity * 10.5) * delta
+	_boat_pitch_velocity += ((target_pitch - boat_visual.rotation.x) * 24.0 - _boat_pitch_velocity * 10.0) * delta
+	_boat_roll_velocity += ((target_roll - boat_visual.rotation.z) * 24.0 - _boat_roll_velocity * 10.0) * delta
 	boat_visual.position.y += _bob_velocity * delta
 	boat_visual.rotation.x += _boat_pitch_velocity * delta
 	boat_visual.rotation.z += _boat_roll_velocity * delta
@@ -347,6 +379,8 @@ func _build_motes() -> void:
 
 func _build_fog() -> void:
 	fog = EXTERIOR_FOG_SCRIPT.new()
+	fog.set("ground_height", WATER_LEVEL)
+	fog.set("water_height", WATER_LEVEL)
 	add_child(fog)
 	fog.call("configure", camera, key_light)
 
@@ -364,7 +398,7 @@ func _build_ui() -> void:
 	panel.size = Vector2(238, 39)
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.035, 0.055, 0.085, 0.82)
+	style.bg_color = Color(0.035, 0.055, 0.085, 0.90)
 	style.border_color = Color("#344355")
 	style.set_border_width_all(1)
 	style.set_content_margin_all(7)
@@ -380,15 +414,28 @@ func _build_ui() -> void:
 	subtitle.text = "CHURCH EXTERIOR  /  PIXEL MATERIAL STUDY"
 	subtitle.position = Vector2(10, 25)
 	subtitle.add_theme_font_size_override("font_size", 7)
-	subtitle.add_theme_color_override("font_color", Color("#94a8b8"))
+	subtitle.add_theme_color_override("font_color", Color("#a9c0cf"))
 	panel.add_child(subtitle)
 	var footer := Label.new()
 	footer.text = "WASD 驾船  ·  Q/E 旋转  ·  滚轮缩放  ·  640 × 360 · 16:9"
 	footer.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
 	footer.position = Vector2(18, -25)
 	footer.add_theme_font_size_override("font_size", 9)
-	footer.add_theme_color_override("font_color", Color("#708797"))
+	# The bright living tide runs under the controls: give the key hints a
+	# quiet ink plate so they stay readable on every crest, as the title does.
+	var footer_plate := StyleBoxFlat.new()
+	footer_plate.bg_color = Color(0.035, 0.055, 0.085, 0.80)
+	footer_plate.border_color = Color(0.33, 0.46, 0.55, 0.60)
+	footer_plate.set_border_width_all(1)
+	footer_plate.set_corner_radius_all(2)
+	footer_plate.content_margin_left = 8.0
+	footer_plate.content_margin_right = 8.0
+	footer_plate.content_margin_top = 3.0
+	footer_plate.content_margin_bottom = 4.0
+	footer.add_theme_stylebox_override("normal", footer_plate)
+	footer.add_theme_color_override("font_color", Color("#c9d8e1"))
 	control.add_child(footer)
+	footer.reset_size()
 	var color_controls := WATER_COLOR_CONTROLS_SCRIPT.new()
 	color_controls.configure(water)
 	control.add_child(color_controls)

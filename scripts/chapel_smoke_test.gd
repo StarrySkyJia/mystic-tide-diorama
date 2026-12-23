@@ -43,7 +43,10 @@ func _run() -> void:
 	assert(_count_static_bodies(ruins) >= 5, "chapel colliders generated")
 	assert(_count_collision_shapes(boat) >= 1, "boat has convex hull collision")
 	assert(sea.get_node_or_null("OceanFoamTrail") != null, "chapel uses the shared ocean foam trail")
-	assert(sea.get("_ripple_data").size() == 12, "chapel has analytic interaction wave sources")
+	# The pool size is read from the script constant so the assertion cannot
+	# drift when the ripple budget changes.
+	var expected_ripples: int = (sea.get_script() as Script).get_script_constant_map()["MAX_RIPPLES"]
+	assert(sea.get("_ripple_data").size() == expected_ripples, "chapel has analytic interaction wave sources")
 	assert(scene.find_child("WaterColorControls", true, false) is PanelContainer, "chapel has water color controls")
 	assert(scene.get("jellies").size() == 5, "five drifting jellyfish")
 	assert(scene.get("mist_banks").size() == 6, "six morning mist banks")

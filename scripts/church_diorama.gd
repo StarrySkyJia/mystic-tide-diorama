@@ -138,9 +138,11 @@ func _process(delta: float) -> void:
 		var target_roll := clampf(hull.z, -0.16, 0.16)
 		# sample_hull returns world height; the visual is a child of the root.
 		var target_local_height := hull.x - boat_root.global_position.y
-		_bob_velocity += ((target_local_height - boat_visual.position.y) * 30.0 - _bob_velocity * 8.0) * delta
-		_pitch_velocity += ((target_pitch - boat_visual.rotation.x) * 24.0 - _pitch_velocity * 7.0) * delta
-		_roll_velocity += ((target_roll - boat_visual.rotation.z) * 24.0 - _roll_velocity * 7.0) * delta
+		# Spring near critical damping so the hull settles onto new water
+		# within ~0.4 s instead of ringing after the wake passes.
+		_bob_velocity += ((target_local_height - boat_visual.position.y) * 30.0 - _bob_velocity * 10.5) * delta
+		_pitch_velocity += ((target_pitch - boat_visual.rotation.x) * 24.0 - _pitch_velocity * 10.0) * delta
+		_roll_velocity += ((target_roll - boat_visual.rotation.z) * 24.0 - _roll_velocity * 10.0) * delta
 		boat_visual.position.y += _bob_velocity * delta
 		boat_visual.rotation.x += _pitch_velocity * delta
 		boat_visual.rotation.z += _roll_velocity * delta

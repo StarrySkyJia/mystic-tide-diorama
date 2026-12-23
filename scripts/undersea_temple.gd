@@ -13,6 +13,13 @@ const CAMERA_POS := Vector3(7.4, 7.0, 10.2)
 const CAMERA_TARGET := Vector3(0.0, 1.75, 0.0)
 const CAMERA_SIZE := 9.0
 const INK := Color("#071520")
+## The temple now floods beneath one continuous sunlit lagoon. At this datum
+## the tide swallows the god's shoulders and the whole temple undercroft,
+## leaving the trident fork, the crown tips and the upper towers above water.
+const SEA_LEVEL := 2.02
+const SEA_FLOOR := -0.06
+const SEA_RADIUS := Vector2(5.68, 4.14)
+const SEA_SHADER := preload("res://shaders/undersea_full_sea.gdshader")
 
 var temple_root: Node3D
 var camera: Camera3D
@@ -139,10 +146,24 @@ func _build_base() -> void:
 	side.scale = Vector3(5.72, 1.0, 4.18)
 	var rim := _cylinder("ThinTideRim", 0.08, Vector3(0.0, -0.08, 0.0), _mat(Color("#24505b")))
 	rim.scale = Vector3(5.76, 1.0, 4.22)
+	# A single closed tide block replaces the old shallow, dark tray. Its top
+	# spans the entire footprint; its cut face carries the same sea palette
+	# into the water column. One shader draws both faces so the foreground stop
+	# never exposes an open gap or a floating sheet while orbiting.
 	var water := ShaderMaterial.new()
-	water.shader = load("res://shaders/undersea_water.gdshader")
-	var sea := _cylinder("UnderseaPixelWater", 0.10, Vector3(0.0, -0.06, 0.0), water)
-	sea.scale = Vector3(5.68, 1.0, 4.14)
+	water.shader = SEA_SHADER
+	water.set_shader_parameter("river_level", SEA_LEVEL)
+	water.set_shader_parameter("river_bottom", SEA_FLOOR)
+	water.set_shader_parameter("ellipse_radius_x", SEA_RADIUS.x)
+	water.set_shader_parameter("ellipse_radius_z", SEA_RADIUS.y)
+	var water_height := SEA_LEVEL - SEA_FLOOR
+	var sea := _cylinder(
+		"UnderseaPixelWater",
+		water_height,
+		Vector3(0.0, (SEA_LEVEL + SEA_FLOOR) * 0.5, 0.0),
+		water
+	)
+	sea.scale = Vector3(SEA_RADIUS.x, 1.0, SEA_RADIUS.y)
 
 
 func _build_model() -> void:

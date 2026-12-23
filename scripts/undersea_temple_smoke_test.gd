@@ -46,6 +46,19 @@ func _run() -> void:
 	assert(travel != null and travel.get("SCENES").has("temple"), "global ferry registers scene_c")
 	var camera := scene.get("camera") as Camera3D
 	assert(camera != null, "orbit camera exists")
+	var sea := scene.get_node_or_null("UnderseaPixelWater") as MeshInstance3D
+	assert(sea != null and sea.material_override is ShaderMaterial, "full-height sea block exists")
+	var sea_material := sea.material_override as ShaderMaterial
+	assert(sea_material.shader == load("res://shaders/undersea_full_sea.gdshader"), "the flooded temple uses the full-sea shader")
+	var sea_geometry := sea.mesh as CylinderMesh
+	var sea_level := 2.02
+	var sea_floor := -0.06
+	assert(is_equal_approx(sea.position.y + sea_geometry.height * 0.5, sea_level), "water surface reaches the authored tide line")
+	assert(is_equal_approx(sea.position.y - sea_geometry.height * 0.5, sea_floor), "tide block closes at the temple floor")
+	assert(is_equal_approx(float(sea_material.get_shader_parameter("river_level")), sea_level), "shader echo matches the closed sea top")
+	var trident := temple.find_child("Trident", true, false) as MeshInstance3D
+	var trident_bounds := trident.global_transform * trident.get_aabb()
+	assert(trident_bounds.position.y < sea_level and trident_bounds.end.y > sea_level, "the sea covers the shaft below and leaves its fork above water")
 	var yaw: float = camera.get("target_yaw")
 	Input.action_press("view_rotate_right")
 	for i in range(20):
@@ -59,7 +72,7 @@ func _run() -> void:
 		var image := root.get_texture().get_image()
 		assert(image.get_size() == Vector2i(640, 360), "16:9 native pixel resolution is preserved")
 		image.save_png("res://render/undersea_temple_preview.png")
-	print("UNDERSEA_TEMPLE_SMOKE_OK meshes=%d triangles=%d materials_complete=%s textures<=256=true orbit=true ui=4" % [meshes.size(), triangles, str(materials_complete)])
+	print("UNDERSEA_TEMPLE_SMOKE_OK meshes=%d triangles=%d materials_complete=%s textures<=256=true full_sea_level=%.2f orbit=true ui=4" % [meshes.size(), triangles, str(materials_complete), sea_level])
 	quit(0)
 
 

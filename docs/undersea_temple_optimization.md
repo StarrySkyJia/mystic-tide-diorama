@@ -44,7 +44,7 @@
 通过结果：
 
 ```text
-UNDERSEA_TEMPLE_SMOKE_OK meshes=21 triangles=35261 materials_complete=true textures<=256=true orbit=true ui=4
+UNDERSEA_TEMPLE_SMOKE_OK meshes=21 triangles=35261 materials_complete=true textures<=256=true full_sea_level=2.02 orbit=true ui=4
 SCENE_SWITCH_UI_SMOKE_OK route=island→church→exterior→temple→island clicks=4 selected_states=true transition_lock=true
 MYSTIC_SCENE_TEST_OK meshes=64 island=12 boat=2 static_colliders=12 boat_hull_collision=true camera_orbit=true portal_aligned=true
 CHAPEL_SMOKE_TEST_OK ruins_meshes=19 static_colliders=9 jellies=5 mist_banks=6 motes=36 prompt_toggle=true bob=true orbit=true
@@ -59,6 +59,6 @@ TRAVEL_SMOKE_TEST_OK route=island→church→island input=F overlay_hidden=true 
 ```
 
 - 72 张原生无损帧：`render/undersea_temple_frames/`。
-- GIF：`render/undersea_temple_preview.gif`，128 色、无抖动、83ms/帧。
-- PNG：`render/undersea_temple_preview.png`（960×720 最近邻放大）与 `render/undersea_temple_native.png`（480×360）。
-- 对比：`render/undersea_temple_comparison.png`。
+- GIF：`render/undersea_temple_preview.gif`，640×360、72 帧、128 色、无抖动、约 83ms/帧（GIF 以 10ms 为单位记录为 80ms），6 秒潮汐与镜头漂移循环。
+- PNG：`render/undersea_temple_preview.png`（1280×720 最近邻放大）与 `render/undersea_temple_native.png`（640×360）。
+- 对比：`render/undersea_temple_comparison.png`（1280×398；原模型与全海面潮汐版并排）。

@@ -84,14 +84,19 @@ func _run() -> void:
 	_check(fog_material.render_priority == 8 and (ext_camera.get_script().is_tool()), "atmosphere stays below the water pass")
 	var ruins := exterior.get("submerged_ruins") as Node3D
 	var ruin_material := (ruins.get("_masonry") as ShaderMaterial)
-	_check(ruin_material.render_priority == 9 and ruin_material.render_priority < surface_priority, "drowned masonry is filtered by the water surface")
+	var tide_volume := exterior.get("tide_volume") as MeshInstance3D
+	var tide_material := tide_volume.material_override as ShaderMaterial
+	_check(ruin_material.render_priority == 11 and ruin_material.render_priority > surface_priority, "drowned masonry sits after the painted sea")
+	_check(tide_material.render_priority == 13 and tide_material.render_priority > ruin_material.render_priority, "the translucent raised tide filters the masonry after it is drawn")
+	_check(float(tide_volume.call("get_depth")) > 3.0 and float(tide_material.get_shader_parameter("top_opacity")) < 0.8, "exterior tide has real depth and a semi-transparent surface")
+	_check(tide_material.shader.get_code().contains("ALPHA = result.a"), "tide column uses true alpha blending")
 	_check((ext_camera.get("_follow_target") as Node) != null, "exterior camera follows its boat")
 	_check(not fog_code.contains("inverse_view") and not fog_code.contains("inverse_projection"), "fog uses explicit orthographic rays, not the old inverse matrices")
 	_check(fog_code.contains("mix(camera_far, camera_near, clamp(raw_depth, 0.0, 1.0))"), "fog converts reversed depth to linear orthographic distance")
 	_check(not scatter_code.contains("inverse_view") and not scatter_code.contains("inverse_projection"), "scatter uses explicit orthographic rays")
 	_check(fog_code.contains("render_mode unshaded") and fog_code.contains("ALPHA = 1.0"), "fog remains a stable screen-space underlay")
 	_check(fog_material.render_priority < surface_priority, "height fog is drawn before the transparent ocean")
-	var expected_density := 0.10 * exp(-0.55 * maxf(ext_camera.global_position.y - 1.10, -2.0))
+	var expected_density := 0.10 * exp(-0.55 * maxf(ext_camera.global_position.y - 1.72, -2.0))
 	_check(expected_density > 0.0 and expected_density < 0.5, "camera sits in a finite physical air density")
 	for azimuth in [0.0, 45.0, 90.0, 135.0, 180.0, 225.0, 270.0, 315.0]:
 		ext_camera.set("orbit_yaw", deg_to_rad(azimuth))
