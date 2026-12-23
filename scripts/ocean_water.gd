@@ -10,7 +10,8 @@ const FOAM_TRAIL_SCRIPT := preload("res://scripts/ocean_foam_trail.gd")
 const CONTACT_FX_SCRIPT := preload("res://scripts/ocean_contact_fx.gd")
 const REFLECTION_RIG_SCRIPT := preload("res://scripts/ocean_reflection.gd")
 const WATER_RENDER_LAYER := 2
-const MAX_RIPPLES := 12
+const MAX_RIPPLES := 32
+const WAKE_SPACING := 0.40
 const SURFACE_SIDE := 72.0
 const SURFACE_CELLS := 192
 const SURFACE_CELL := SURFACE_SIDE / float(SURFACE_CELLS)
@@ -93,7 +94,7 @@ func _ready() -> void:
 	add_child(_surface_mesh)
 	for index in range(MAX_RIPPLES):
 		_ripple_data.append(Vector4(0.0, 0.0, -100.0, 0.0))
-		_ripple_params.append(Vector4(1.35, 0.52, 7.0, 0.0))
+		_ripple_params.append(Vector4(1.35, 0.52, 7.0, 0.95))
 	_build_seabed()
 	_foam = FOAM_TRAIL_SCRIPT.new()
 	_foam.ocean = self
@@ -147,9 +148,9 @@ func register_interactor(body: Node3D, _interaction_radius := 0.72) -> void:
 	_follow_traveler(true)
 
 
-func emit_ripple(world_position: Vector3, speed := 1.35, strength := 1.0) -> void:
+func emit_ripple(world_position: Vector3, speed := 1.35, strength := 1.0, decay_rate := 0.95) -> void:
 	_ripple_data[_next_ripple] = Vector4(world_position.x, world_position.z, 0.0, strength)
-	_ripple_params[_next_ripple] = Vector4(speed, 0.52, 7.0, 0.0)
+	_ripple_params[_next_ripple] = Vector4(speed, 0.52, 7.0, decay_rate)
 	_next_ripple = (_next_ripple + 1) % MAX_RIPPLES
 	_ripple_uniforms_dirty = true
 	_sync_wave_uniforms()
@@ -161,12 +162,16 @@ func sample_base_displacement(point: Vector2) -> float:
 
 func sample_height(world_position: Vector3) -> float:
 	var point := Vector2(world_position.x, world_position.z)
-	return global_position.y + _base_displacement(point) * swell_strength + _interaction_displacement(point)
+	return global_position.y + _base_displacement(point) * swell_strength + _interaction_displacement(point) + _hull_field(point)
 
 
 func sample_interaction_displacement(world_position: Vector3) -> float:
 	var point := Vector2(world_position.x, world_position.z)
 	return _interaction_displacement(point)
+
+
+func sample_hull_field(world_position: Vector3) -> float:
+	return _hull_field(Vector2(world_position.x, world_position.z))
 
 
 func sample_normal(world_position: Vector3) -> Vector3:
@@ -233,16 +238,25 @@ func _track_interactors(delta: float) -> void:
 		var speed_ratio := clampf(speed / 3.2, 0.0, 1.0)
 		if travelled > 0.0001 and travelled < 1.0 and speed_ratio > 0.04:
 			data["emit_distance"] = float(data["emit_distance"]) + travelled
-			if float(data["emit_distance"]) >= 0.26:
-				data["emit_distance"] = fmod(float(data["emit_distance"]), 0.26)
-				var wake_local := Vector2(0.0, 1.18)
-				var center: Variant = body.get("hull_center_local")
-				if center is Vector2:
-					wake_local.x = (center as Vector2).x
-				var stern: Variant = body.get("hull_stern_distance")
-				if stern is float:
-					wake_local.y = maxf((stern as float) - 0.16, 0.4)
-				emit_ripple(_hull_world_point(body, wake_local), 1.15 + speed_ratio * 0.40, 0.22 + speed_ratio * 0.32)
+			if float(data["emit_distance"]) >= WAKE_SPACING:
+				data["emit_distance"] = fmod(float(data["emit_distance"]), WAKE_SPACING)
+				var hull_center: Variant = body.get("hull_center_local")
+				var wake_center := Vector2.ZERO
+				if hull_center is Vector2:
+					wake_center = hull_center as Vector2
+				var bow_distance := _body_metric(body, "hull_bow_distance", 1.40)
+				var stern_distance := _body_metric(body, "hull_stern_distance", 1.42)
+				var half_beam := _body_metric(body, "hull_half_beam", 0.535)
+				# Bow quarters: matched crescents dropped at the stem corners.
+				# Their expanding rings read as the classic diverging V while
+				# the hull keeps moving.
+				var quarter_offset := half_beam * 0.80
+				var bow_strength := 0.30 + 0.38 * speed_ratio
+				emit_ripple(_hull_world_point(body, Vector2(wake_center.x - quarter_offset, -bow_distance)), 1.50, bow_strength, 2.6)
+				emit_ripple(_hull_world_point(body, Vector2(wake_center.x + quarter_offset, -bow_distance)), 1.50, bow_strength, 2.6)
+				# Transom wash keeps feeding the trough dug by the stern.
+				var wash_local := Vector2(wake_center.x, maxf(stern_distance - 0.10, 0.4))
+				emit_ripple(_hull_world_point(body, wash_local), 1.15 + speed_ratio * 0.40, 0.28 + 0.34 * speed_ratio, 2.4)
 		if body is CharacterBody3D and float(data["collision_cooldown"]) <= 0.0:
 			var character := body as CharacterBody3D
 			if character.get_slide_collision_count() > 0:
@@ -261,7 +275,7 @@ func _update_ripple_sources(delta: float) -> void:
 		if source.z < -50.0:
 			continue
 		source.z += delta
-		if source.z > RIPPLE_LIFETIME:
+		if source.z > RIPPLE_LIFETIME or source.z * _ripple_params[index].w > 3.0:
 			source = Vector4(0.0, 0.0, -100.0, 0.0)
 		_ripple_data[index] = source
 
@@ -315,8 +329,35 @@ func _sync_wave_uniforms() -> void:
 			_surface_material.set_shader_parameter("ripple_data", _ripple_data)
 			_surface_material.set_shader_parameter("ripple_params", _ripple_params)
 			_ripple_uniforms_dirty = false
+		_sync_hull_uniforms()
 	if _seabed_material:
 		_seabed_material.set_shader_parameter("ocean_time", _time)
+
+
+## Feeds the shader the live hull state so the rendered surface and the CPU
+## buoyancy probes evaluate the same moving-hull water displacement.
+func _sync_hull_uniforms() -> void:
+	var traveler := _active_traveler()
+	if traveler == null:
+		_surface_material.set_shader_parameter("hull_pos_speed", Vector4(0.0, 0.0, 0.0, 0.0))
+		return
+	var speed_ratio := _traveler_speed_ratio(traveler)
+	var basis := traveler.global_transform.basis
+	var forward := -basis.z.normalized()
+	var right := basis.x.normalized()
+	var center_local: Variant = traveler.get("hull_center_local")
+	var center := Vector2.ZERO
+	if center_local is Vector2:
+		center = center_local as Vector2
+	var hull_pos := _hull_world_point(traveler, center)
+	_surface_material.set_shader_parameter("hull_pos_speed", Vector4(hull_pos.x, hull_pos.z, speed_ratio * 3.2, speed_ratio))
+	_surface_material.set_shader_parameter("hull_axes", Vector4(forward.x, forward.z, right.x, right.z))
+	_surface_material.set_shader_parameter("hull_dims", Vector4(
+		_body_metric(traveler, "hull_half_beam", 0.535),
+		_body_metric(traveler, "hull_bow_distance", 1.40),
+		_body_metric(traveler, "hull_stern_distance", 1.42),
+		0.0
+	))
 
 
 func _bind_sun_light() -> void:
@@ -367,17 +408,96 @@ func _interaction_displacement(point: Vector2) -> float:
 	var height := 0.0
 	for index in range(MAX_RIPPLES):
 		var source := _ripple_data[index]
-		if source.z < 0.0 or source.z > RIPPLE_LIFETIME or source.w <= 0.001:
-			continue
 		var params := _ripple_params[index]
+		if source.z < 0.0 or source.z > RIPPLE_LIFETIME or source.w <= 0.001 or source.z * params.w > 3.0:
+			continue
 		var delta := point - Vector2(source.x, source.y)
 		var offset := delta.length() - source.z * params.x
 		if absf(offset) > params.y * 2.6:
 			continue
 		var packet := exp(-offset * offset / maxf(0.001, params.y * params.y))
-		var decay := exp(-source.z * 0.95) * source.w
-		height += sin(offset * params.z) * 0.055 * packet * decay
+		var decay := exp(-source.z * params.w) * source.w
+		height += sin(offset * params.z) * 0.075 * packet * decay
 	return height
+
+
+func _active_traveler() -> Node3D:
+	for data in _interactors:
+		var body := data["body"] as Node3D
+		if is_instance_valid(body):
+			return body
+	return null
+
+
+func _body_metric(body: Node3D, property: String, fallback: float) -> float:
+	var value: Variant = body.get(property)
+	if value is float or value is int:
+		return maxf(float(value), 0.05)
+	return fallback
+
+
+func _traveler_speed_ratio(body: Node3D) -> float:
+	if body == null or not is_instance_valid(body):
+		return 0.0
+	var value: Variant = body.get("speed")
+	var speed := 0.0
+	if value is float or value is int:
+		speed = absf(float(value))
+	return clampf(speed / 3.2, 0.0, 1.0)
+
+
+## Hull-coupled water displacement, in exact lockstep with
+## ocean_surface.gdshader::hull_height. A crest rides just ahead of the bow,
+## the planking drags the surface down along each side, and the wash digs a
+## trough behind the transom. Everything scales with real speed and vanishes
+## when the hull is moored, so buoyancy rides the same water it renders.
+func _hull_field(point: Vector2) -> float:
+	var body := _active_traveler()
+	if body == null:
+		return 0.0
+	var speed_ratio := _traveler_speed_ratio(body)
+	var move := smoothstep(0.02, 0.30, speed_ratio)
+	if move <= 0.0001:
+		return 0.0
+	var basis := body.global_transform.basis
+	var forward := -basis.z.normalized()
+	var right := basis.x.normalized()
+	var fwd := Vector2(forward.x, forward.z)
+	var rgt := Vector2(right.x, right.z)
+	var center_local: Variant = body.get("hull_center_local")
+	var center := Vector2.ZERO
+	if center_local is Vector2:
+		center = center_local as Vector2
+	var hull_pos := _hull_world_point(body, center)
+	var delta := point - Vector2(hull_pos.x, hull_pos.z)
+	var lng := delta.dot(fwd)
+	var lat := delta.dot(rgt)
+	var beam := _body_metric(body, "hull_half_beam", 0.535)
+	var bow := _body_metric(body, "hull_bow_distance", 1.40)
+	var stern := _body_metric(body, "hull_stern_distance", 1.42)
+	# Bow crest: Gaussian ridge centred just ahead of the stem. The lateral
+	# width grows with the distance ahead, so the crest fans into a V.
+	var bow_ahead := lng - (bow + 0.10)
+	var bow_width := beam * 0.95 + maxf(bow_ahead, 0.0) * 1.05
+	var height := 0.190 * speed_ratio \
+		* exp(-bow_ahead * bow_ahead / 0.36) \
+		* exp(-lat * lat / maxf(bow_width * bow_width, 0.0001))
+	# Side trough: water dragged down just outside the planking, fading at
+	# both ends of the hull instead of stopping with a hard cut.
+	var gap := absf(lat) - beam
+	var ends := (1.0 - smoothstep(bow - 0.35, bow + 0.15, lng)) \
+		* (1.0 - smoothstep(stern - 0.35, stern + 0.15, -lng))
+	height -= 0.105 * speed_ratio * ends * exp(-gap * gap / 0.36)
+	# Stern wash: a widening depression behind the transom, masked so it
+	# never leaks forward into the hull.
+	var behind := -lng - stern
+	var wash_mask := smoothstep(-0.20, 0.05, behind)
+	var wash_center := behind - 0.15
+	var wash_width := beam * 0.62 + maxf(behind, 0.0) * 0.62
+	height -= 0.135 * speed_ratio * wash_mask \
+		* exp(-wash_center * wash_center / 0.36) \
+		* exp(-lat * lat / maxf(wash_width * wash_width, 0.0001))
+	return height * move
 
 
 func _build_seabed() -> void:

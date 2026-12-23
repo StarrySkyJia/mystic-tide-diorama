@@ -35,6 +35,13 @@ uniform bool reflection_enabled = false;
 const int MAX_RIPPLES = 12;
 uniform vec4 ripple_data[MAX_RIPPLES];
 uniform vec4 ripple_params[MAX_RIPPLES];
+// Live hull state, mirrored by ocean_water.gd::_hull_field on the CPU.
+// xy = hull centre in world XZ, z = current speed, w = speed / maximum_speed.
+uniform vec4 hull_pos_speed = vec4(0.0, 0.0, 0.0, 0.0);
+// xy = forward (toward the bow), zw = starboard, both in world XZ.
+uniform vec4 hull_axes = vec4(0.0, -1.0, 1.0, 0.0);
+// x = half beam, y = bow distance from the hull centre, z = stern distance.
+uniform vec4 hull_dims = vec4(0.535, 1.40, 1.42, 0.0);
 // Optional atmospheric coupling used by the foggy exterior diorama.
 uniform float atmosphere_strength = 0.0;
 uniform vec4 atmosphere_tint : source_color = vec4(0.13, 0.24, 0.33, 1.0);
@@ -101,10 +108,13 @@ vec4 interaction_waves(vec2 p) {
 	for (int i = 0; i < MAX_RIPPLES; i++) {
 		vec4 data = ripple_data[i];
 		float age = data.z;
+		vec4 params = ripple_params[i];
 		if (age < 0.0 || age > 4.2 || data.w <= 0.001) {
 			continue;
 		}
-		vec4 params = ripple_params[i];
+		if (age * params.w > 3.0) {
+			continue;
+		}
 		vec2 delta = p - data.xy;
 		float distance_to_source = length(delta);
 		float travel = age * params.x;
@@ -113,15 +123,68 @@ vec4 interaction_waves(vec2 p) {
 			continue;
 		}
 		float packet = exp(-offset * offset / max(0.001, params.y * params.y));
-		float decay = exp(-age * 0.95) * data.w;
+		float decay = exp(-age * params.w) * data.w;
 		float phase = offset * params.z;
-		float amplitude = 0.055 * packet * decay;
+		float amplitude = 0.075 * packet * decay;
 		result.x += sin(phase) * amplitude;
 		float derivative = (cos(phase) * params.z - sin(phase) * 2.0 * offset / max(0.001, params.y * params.y)) * amplitude;
 		result.yz += delta / max(distance_to_source, 0.001) * derivative;
 		foam += packet * decay * (0.30 + 0.20 * cos(phase));
 	}
 	return vec4(result, foam);
+}
+
+// Hull-coupled water: the moving hull physically pushes the surface. A crest
+// rides just ahead of the stem and opens into a V, the planking drags the
+// surface down along each side, and the wash digs a widening trough behind
+// the transom. Everything scales with real speed and vanishes when moored.
+float hull_height(vec2 p) {
+	float speed_ratio = hull_pos_speed.w;
+	float move = smoothstep(0.02, 0.30, speed_ratio);
+	if (move <= 0.0001) {
+		return 0.0;
+	}
+	vec2 delta = p - hull_pos_speed.xy;
+	float lng = dot(delta, hull_axes.xy);
+	float lat = dot(delta, hull_axes.zw);
+	float beam = hull_dims.x;
+	float bow = hull_dims.y;
+	float stern = hull_dims.z;
+	// Bow crest: Gaussian ridge centred just ahead of the stem. The lateral
+	// width grows with the distance ahead, so the crest fans into a V.
+	float bow_ahead = lng - (bow + 0.10);
+	float bow_width = beam * 0.95 + max(bow_ahead, 0.0) * 1.05;
+	float height = 0.190 * speed_ratio
+		* exp(-bow_ahead * bow_ahead / 0.36)
+		* exp(-lat * lat / max(bow_width * bow_width, 0.0001));
+	// Side trough: water dragged down just outside the planking, fading at
+	// both ends of the hull instead of stopping with a hard cut.
+	float gap = abs(lat) - beam;
+	float ends = (1.0 - smoothstep(bow - 0.35, bow + 0.15, lng))
+		* (1.0 - smoothstep(stern - 0.35, stern + 0.15, -lng));
+	height -= 0.105 * speed_ratio * ends * exp(-gap * gap / 0.36);
+	// Stern wash: a widening depression behind the transom, masked so it
+	// never leaks forward into the hull.
+	float behind = -lng - stern;
+	float wash_mask = smoothstep(-0.20, 0.05, behind);
+	float wash_center = behind - 0.15;
+	float wash_width = beam * 0.62 + max(behind, 0.0) * 0.62;
+	height -= 0.135 * speed_ratio * wash_mask
+		* exp(-wash_center * wash_center / 0.36)
+		* exp(-lat * lat / max(wash_width * wash_width, 0.0001));
+	return height * move;
+}
+
+// Height plus the analytic-free gradient via central differences on one axis
+// each. Three evaluations per vertex keep the shading normal in lockstep with
+// the CPU buoyancy probes, which sample the same field through sample_height.
+vec3 hull_wave(vec2 p) {
+	float height = hull_height(p);
+	vec3 result = vec3(height, 0.0, 0.0);
+	const float HULL_EPSILON = 0.05;
+	result.y = (hull_height(p + vec2(HULL_EPSILON, 0.0)) - height) / HULL_EPSILON;
+	result.z = (hull_height(p + vec2(0.0, HULL_EPSILON)) - height) / HULL_EPSILON;
+	return result;
 }
 
 void vertex() {
@@ -132,8 +195,9 @@ void vertex() {
 	vec2 point = rest_world.xz;
 	vec3 swell = base_waves(point);
 	vec4 interaction = interaction_waves(point);
-	vec3 wave = swell + interaction.xyz;
-	v_foam = interaction.w;
+	vec3 hull = hull_wave(point);
+	vec3 wave = swell + interaction.xyz + hull;
+	v_foam = interaction.w + max(hull.x, 0.0) * 2.4;
 	v_elevation = wave.x;
 	VERTEX.y = wave.x;
 	v_wave_normal = normalize(vec3(-wave.y, 1.0, -wave.z));

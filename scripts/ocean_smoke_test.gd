@@ -70,6 +70,33 @@ func _run() -> void:
 	Input.action_release("boat_forward")
 	_check(boat.global_position.distance_to(start) > 0.5, "boat sailing")
 	_check(lattice.global_position.x != lattice_before_follow.x or lattice.global_position.z != lattice_before_follow.z, "wave lattice follows the moving boat")
+	# The hull physically couples to the water: a crest rides ahead of the
+	# stem, the planking drags the flanks down, and the wash digs behind the
+	# transom. CPU probes and the rendered surface must share one field.
+	var hull_basis := boat.global_transform.basis
+	var hull_forward := -hull_basis.z.normalized()
+	var hull_right := hull_basis.x.normalized()
+	var hull_center: Variant = boat.get("hull_center_local")
+	var hull_center_local := (hull_center as Vector2) if hull_center is Vector2 else Vector2.ZERO
+	var hull_world: Vector3 = boat.global_position + hull_right * hull_center_local.x - hull_forward * hull_center_local.y
+	var bow_distance := maxf(float(boat.get("hull_bow_distance")), 0.05)
+	var beam_half := maxf(float(boat.get("hull_half_beam")), 0.05)
+	var stern_distance := maxf(float(boat.get("hull_stern_distance")), 0.05)
+	var crest_point: Vector3 = hull_world + hull_forward * (bow_distance + 0.25)
+	var flank_point: Vector3 = hull_world + hull_right * (beam_half + 0.28)
+	var wash_point: Vector3 = hull_world - hull_forward * (stern_distance + 0.5)
+	var crest_height: float = water.call("sample_hull_field", crest_point)
+	var flank_height: float = water.call("sample_hull_field", flank_point)
+	var wash_height: float = water.call("sample_hull_field", wash_point)
+	_check(crest_height > 0.02, "sailing bow lifts a crest ahead of the stem")
+	_check(flank_height < -0.008, "sailing hull drags the flanking water down")
+	_check(wash_height < -0.008, "sailing stern digs a wash trough")
+	var coupling_base: float = water.global_position.y + float(water.call("sample_base_displacement", Vector2(crest_point.x, crest_point.z)))
+	var coupling_interaction: float = water.call("sample_interaction_displacement", crest_point)
+	var coupling_hull: float = water.call("sample_hull_field", crest_point)
+	var coupling_total: float = water.call("sample_height", crest_point)
+	_check(absf(coupling_total - coupling_base - coupling_interaction - coupling_hull) < 0.0002, "buoyancy height equals swell plus ripples plus the hull field")
+	_check((surface.material_override as ShaderMaterial).shader.get_code().contains("hull_height"), "rendered surface displaces through the same hull field")
 	var wake_now: Dictionary = foam.call("get_wake_summary")
 	var left_quads := int(wake_now["left_quads"])
 	var right_quads := int(wake_now["right_quads"])
@@ -88,6 +115,9 @@ func _run() -> void:
 	var sailing_surface := sailing_hull.x
 	var sailing_gap := boat_visual.global_position.y - sailing_surface
 	_check(absf(sailing_gap) < 0.04, "moored boat hull follows the surface after sailing")
+	await create_timer(0.9).timeout
+	var moored_crest: float = water.call("sample_hull_field", crest_point)
+	_check(absf(moored_crest) < 0.004, "moored hull leaves the surrounding water still")
 	var foam_code := (foam.material_override as ShaderMaterial).shader.get_code()
 	_check(foam.multimesh.use_custom_data and foam.multimesh.mesh.get_surface_count() == 1 and foam_code.contains("foam_fbm") and foam_code.contains("solid_core") and foam_code.contains("shoulder_alpha"), "wake uses shader-eroded ribbons with a crisp core and translucent shoulder, not sprite dots")
 	_check(foam_code.contains("stern_froth(") and foam_code.contains("foam_state.z > 0.5") and foam_code.contains("mix(0.355, 0.620, age)"), "stern froth has its own world-anchored, age-eroded shader branch without replacing either ribbon")
@@ -97,7 +127,7 @@ func _run() -> void:
 	var total_height: float = water.call("sample_height", point)
 	var base_height: float = water.global_position.y + float(water.call("sample_base_displacement", Vector2(point.x, point.z)))
 	_check(absf(interaction_height) > 0.02, "interactive height displacement")
-	var interaction_residual := total_height - base_height - interaction_height
+	var interaction_residual := total_height - base_height - interaction_height - float(water.call("sample_hull_field", point))
 	_check(absf(interaction_residual) < 0.0002, "ripple contributes to rendered height")
 
 	# Teleporting the traveler must translate only the sampling window. The
@@ -129,6 +159,10 @@ func _run() -> void:
 		" resting_gap=", snappedf(resting_gap, 0.0001),
 		" sailing_gap=", snappedf(sailing_gap, 0.0001),
 		" interaction_height=", snappedf(interaction_height, 0.0001),
+		" hull_crest=", snappedf(crest_height, 0.0001),
+		" hull_flank=", snappedf(flank_height, 0.0001),
+		" hull_wash=", snappedf(wash_height, 0.0001),
+		" moored_crest=", snappedf(moored_crest, 0.0001),
 		" interaction_residual=", snappedf(interaction_residual, 0.00001),
 		" world_anchor_error=", snappedf(max_boundary_error, 0.000001),
 		" failures=", _failures)
