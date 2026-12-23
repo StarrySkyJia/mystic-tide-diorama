@@ -35,7 +35,7 @@ func _ready() -> void:
 		_particles.append({
 			"alive": false, "origin": Vector2.ZERO, "forward": Vector2(0.0, -1.0),
 			"right": Vector2(1.0, 0.0), "side": 1.0, "speed": 0.0,
-			"lateral_drift": 0.0, "back_drift": 0.0, "age": 0.0, "life": 1.0,
+			"emitter_center": Vector2.ZERO, "lateral_drift": 0.0, "back_drift": 0.0, "age": 0.0, "life": 1.0,
 			"length": 0.1, "width": 0.1, "growth_width": 1.0, "growth_length": 1.0,
 			"seed": 0.0, "opacity": 1.0,
 		})
@@ -47,15 +47,35 @@ func get_wake_summary() -> Dictionary:
 	var active := 0
 	var left_active := 0
 	var right_active := 0
+	var inward_quads := 0
+	var minimum_lane_offset := INF
 	for particle in _particles:
 		if not bool(particle["alive"]):
 			continue
 		active += 1
-		if float(particle["side"]) < 0.0:
+		var side := float(particle["side"])
+		if side < 0.0:
 			left_active += 1
 		else:
 			right_active += 1
-	return {"ribbon_quads": active, "left_quads": left_active, "right_quads": right_active}
+		# A ribbon may only move away from the centerline on its emitter's side.
+		# Keep this check independent from the particle's rendered tangent so a
+		# swapped origin/drift sign regression (two crossing ribbons) is caught.
+		var emitter_center: Vector2 = particle["emitter_center"]
+		var right: Vector2 = particle["right"]
+		var origin: Vector2 = particle["origin"]
+		var age := float(particle["age"])
+		var life := float(particle["life"])
+		var drift_time := age * (1.0 - (age / life) * 0.08)
+		var start_offset := (origin - emitter_center).dot(right) * side
+		var outward_travel := float(particle["lateral_drift"]) * drift_time
+		if side * side != 1.0 or start_offset <= 0.0 or outward_travel <= 0.0:
+			inward_quads += 1
+		minimum_lane_offset = minf(minimum_lane_offset, start_offset + maxf(outward_travel, 0.0))
+	return {
+		"ribbon_quads": active, "left_quads": left_active, "right_quads": right_active,
+		"inward_quads": inward_quads, "minimum_lane_offset": minimum_lane_offset,
+	}
 
 
 func track_boat(target: Node3D) -> void:
@@ -95,15 +115,17 @@ func _emit_pair(speed: float, speed_ratio: float) -> void:
 	var stern_beam := _boat_metric("hull_stern_half_beam", 0.34)
 	var boat_xz := Vector2(boat.global_position.x, boat.global_position.z)
 	var stern := boat_xz + rgt * center.x - fwd * stern_distance
-	# One matched particle per quarter at the same longitudinal step. The
-	# lateral component is tied to the actual hull speed; a slow boat therefore
+	# One matched particle per quarter at the same longitudinal step. `side`
+	# is +1 for starboard/right and -1 for port/left: origin offset and outward
+	# drift must use the same sign, otherwise the two ribbons cross behind the
+	# stern. The lateral component is tied to actual hull speed; a slow boat
 	# gets a short narrow ribbon instead of a sideways blob.
 	var lateral_drift := speed * (0.28 + 0.22 * speed_ratio) + 0.08 * speed_ratio
 	var back_drift := 0.012 + 0.028 * speed_ratio
 	for side in [-1.0, 1.0]:
 		var side_sign := float(side)
 		var wobble := absf(_noise(41 + _cursor)) * 0.018
-		var origin := stern - rgt * side_sign * stern_beam * (0.94 + wobble) + fwd * wobble
+		var origin := stern + rgt * side_sign * stern_beam * (0.94 + wobble) + fwd * wobble
 		var life := 0.76 + speed_ratio * 0.50 + absf(_noise(91 + _cursor)) * 0.14
 		var length := (0.205 + speed_ratio * 0.095) * (0.96 + absf(_noise(7 + _cursor)) * 0.09)
 		var width := (0.125 + speed_ratio * 0.060) * (0.95 + absf(_noise(19 + _cursor)) * 0.10)
@@ -114,6 +136,7 @@ func _emit_pair(speed: float, speed_ratio: float) -> void:
 		particle["forward"] = fwd
 		particle["right"] = rgt
 		particle["side"] = side_sign
+		particle["emitter_center"] = stern
 		particle["speed"] = speed
 		particle["lateral_drift"] = lateral_drift
 		particle["back_drift"] = back_drift

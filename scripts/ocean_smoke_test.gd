@@ -74,8 +74,11 @@ func _run() -> void:
 	var left_quads := int(wake_now["left_quads"])
 	var right_quads := int(wake_now["right_quads"])
 	var ribbon_quads := int(wake_now["ribbon_quads"])
+	var inward_quads := int(wake_now["inward_quads"])
+	var minimum_lane_offset := float(wake_now["minimum_lane_offset"])
 	var sailing_contact: Dictionary = contact.call("get_contact_summary")
 	_check(left_quads >= 4 and right_quads >= 4 and absi(left_quads - right_quads) <= 2 and ribbon_quads == left_quads + right_quads, "one continuous stern ribbon per quarter, emitted in matched pairs")
+	_check(inward_quads == 0 and minimum_lane_offset > 0.05, "each stern ribbon starts on its own quarter and diverges outward without crossing the other lane")
 	_check(int(sailing_contact["spray_active"]) >= 4, "sailing hull throws real bow spray")
 	await create_timer(0.75).timeout
 	var sailing_hull: Vector3 = water.call("sample_hull", boat.global_position, boat.global_transform.basis)
@@ -114,6 +117,7 @@ func _run() -> void:
 		" max_height_delta=", snappedf(max_height_delta, 0.0001),
 		" normal_delta=", snappedf(normal_0.distance_to(normal_1), 0.0001),
 		" wake_ribbons=", ribbon_quads, " left=", left_quads, " right=", right_quads,
+		" inward_quads=", inward_quads, " wake_lane_min=", snappedf(minimum_lane_offset, 0.0001),
 		" shore_sites=", rest_contact["shore_sites"],
 		" crest_lifted_sites=", rest_contact["crest_lifted_sites"],
 		" sailing_spray=", sailing_contact["spray_active"],
