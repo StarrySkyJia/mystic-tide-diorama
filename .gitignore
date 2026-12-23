@@ -1,0 +1,14 @@
+# Godot editor/import cache (rebuilt automatically)
+.godot/
+
+# Generated renders, previews and exported tool output
+render/
+tools_out/
+
+# Local asset-tool backups
+*.blend1
+*.tmp
+*.bak
+
+# Workspace-local recovery data
+.dsh-acl-recovery/

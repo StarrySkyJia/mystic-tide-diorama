@@ -1,0 +1,177 @@
+# Mystic Tide — 45° 像素立体场景：四座独立微缩景观
+
+以 `D:\AI\Project\workSpace\mystic-sea` 的海岛、遗迹传送门、触手和小船为模型来源。当前版本包含三座可驾驶场景——**秘境之海**、**晨雾圣堂**、**遗迹外墙**——以及独立的**海底神庙**低模场景。右上角 UI 可在四者之间直接切换，海岛与圣堂也保留小船传送门往返；不包含药水店或店铺交互。原生视口为 **640 × 360（16:9）**，默认以 1280 × 720 窗口显示。
+
+跨场景复用时，阅读 [低模像素场景改造方法论与操作手册](PIXEL_SCENE_REBUILD_GUIDE.md)，其中包含参数表、验收清单和可交给其他模式执行的任务模板。
+
+## 打开
+
+使用 Godot 4.7.2 打开本目录，主场景为 `scenes/main.tscn`（秘境之海）。按 F5 运行；场景脚本带 `@tool`，编辑器视口也能生成预览。如果从旧场景切换，使用“场景 → 重新加载已保存的场景”。也可以直接运行 `scenes/church.tscn`、`scenes/church_exterior.tscn` 或 `scenes/undersea_temple.tscn`。
+
+## 操作
+
+- `W / S` 或 `↑ / ↓`：船前进、后退。
+- `A / D` 或 `← / →`：船转向，倒车时转向方向会相应反转。
+- `Q / E`：平滑环绕旋转场景视角，不改变物理世界和船的控制参考系。
+- 鼠标滚轮：平滑放大、缩小场景；GUI 控件会优先处理自己的滚轮事件。
+- 右下角 `水色` 面板：分别点击浅水、深水色块，实时调整表面、水层和船浪的颜色。
+- 右上角 `秘境之海 / 晨雾圣堂 / 遗迹外墙 / 海底神庙`：鼠标点击直接切换；当前场景高亮，像素转场期间按钮锁定，避免重复进入。
+- `F` 或 `Enter`：当小船驶入传送门的提示范围、屏幕右下角出现交互提示时，穿过传送门。
+- 鼠标左键点击开阔水面：在点击位置生成一圈扩散、衰减的涟漪。
+- 船体使用 32 点凸包碰撞，海岛的 12 个网格使用离线烘焙的低模凹面静态碰撞；船头朝向前进方向，船尾尾迹自然拖在后侧。海面在四个方向上都没有可驾驶边界，相机会柔和跟随小船，可驶往任意远的海域。
+
+## 连续几何起伏、PBR 光照、层次水深与丝状尾迹
+
+- 参考《小猫与海》的船体浮沉、船边碎浪与拖尾表现，三个水面场景共用 `scripts/ocean_water.gd`、`shaders/ocean_surface.gdshader`、`shaders/ocean_seabed.gdshader` 和 `shaders/ocean_foam.gdshader`。旧径向水盘、纹理位移、屏空间圆形高光及圆点泡沫实现已删除，没有用静态水面或泡沫贴图替代真实海浪。
+- 可驾驶域是无界解析波场，不依赖有限水盘。近景只维护一张 `72 × 72`、192×192 格的高密度波格，随船按整格 `0.375` 平移到最近世界格点；格点固定在世界空间，所以移动取景窗口时浪形不跳变，也没有可到达的接缝或边缘。
+- CPU 与 GPU 共用多向弯曲行波公式，顶点着色器真实改变 `VERTEX.y`。水面现在使用真实的 `specular_schlick_ggx` 材质，接收主光与阴影，由坡度、视角、粗糙度产生高光与菲涅耳反射；额外按实际顶点高度压暗波谷、提亮浪峰，使起伏的明暗可以随船速传播。着色器仍分离表层色、环境底光与反射，避免真实材质把水色照成灰色。
+- 船体用四个世界空间采样点取得真实水面高度、法线和船首波，驱动浮力、俯仰与横摇；船首拱浪和扩散波同时进入 CPU 浮体采样与 GPU 顶点位移，二者始终一致。
+- `scripts/ocean_foam_trail.gd` 沿真实船体轮廓发射持久白沫，在世界空间保持位置并衰减。航迹由连续性噪声刻出的细长浪脊、分叉薄沫和半透明青蓝尾流组成，材质只提供程序化破碎纹理，不包含静态圆点贴图；低速停泊时会跳过已经隐藏的白沫实例更新。
+- `scripts/ocean_reflection.gd` 以低分辨率伴随平面反射真实渲染场景到独立视口；主水面的菲涅耳反射、受扰动的镜像和陡坡反射消光叠加在材质之上。水面与沙床是两层独立半透明几何：表面通过颜色与透明度对应浅水、深水，底层起伏沙床、水深衰减、半透明多层水体及噪声焦散共同形成可透视的深度渐变。右下角面板实时调色。
+- 波浪是连续的，但点击与碰撞仍是局域响应：它们共用 12 槽波纹池，波包实际改变水面高度、法线和浮体状态，不会把整片海变成规则同心圆。
+
+### 性能实测
+
+- 岛体碰撞不依赖启动时给全部渲染三角形建 BVH；`assets/mystic_island_coarse_collision.res` 保存离线空间聚类后的低模凹面，船体采用 32 点烘焙凸包，粗壳仍能真实挡停船只并允许绕岛行驶。
+- `scripts/water_performance_test.gd -- --no-vsync` 在这台机器的真实 OpenGL 渲染中、1280×720 输出窗口复测 160 帧：平均 `8.43 ms`、P95 `9.86 ms`、最慢 `26.12 ms`、`0/160` 帧超过 `33.4 ms`，约 `118.6 FPS`。项目将帧率上限设为 120，所以该结果用于确认有无长卡顿，不等同于关闭上限后的峰值。
+- 关闭帧率上限的逐部件探针中，停泊阶段平均 `2.00 ms`，航行阶段平均 `2.52 ms`；两者的 P95 分别约 `2.87 ms` 和 `4.69 ms`。新水面初始化约占用主场景就绪阶段几十毫秒，绝对启动耗时也会受字体第一次加载及显卡着色器缓存影响；冷启动不能等价于稳定运行时帧间隔。
+
+## 晨雾圣堂（场景 B）
+
+从秘境之海出生点向左侧传送门驶去，靠近后按 `F` 会播放共享像素溶解过渡（`scripts/scene_travel.gd` 自动加载），抵达后小船出现在圣堂东南侧的开阔水面，船头朝向遗址；在晨雾圣堂驶近玫瑰金色潮汐漩涡并按 `F`，会从秘境之海的传送门外侧重新出现，船头朝向海岛。
+
+- **建筑与岛屿**：保留 `church_ruins_pixel.glb` 的哥特立面、两侧树木、天使雕像、五只水母与五丛海藻，最近邻采样与统一低饱和紫灰石材，暖色晨光从正面勾勒。
+- **晨雾玫瑰窗**：在立面圆窗的真实位置叠加程序化花瓣玻璃（`shaders/rose_window.gdshader`）：12 瓣外圈玫瑰/珊瑚/琥珀/紫红、8 瓣内圈金橙/珊瑚、蜂蜜色花心与 24 颗明暗交替的窗沿光珠；背后的阶梯状加法光晕（`shaders/rose_window_halo.gdshader`）把暖光洒在石框上，`RoseWindowGlow` 点光与漂浮尘埃共同表现晨光。
+- **破晓之海**：半透明连续水面以冷青表层、深蓝透明体积和可透视的沙床地基形成层次，真实几何法线产生日出高光、倒影与阴影；随浪传播的明暗、程序化焦散、船体浮沉与丝状尾迹实时响应。外墙和圣堂在共用大气雾时保留各自的水色与反射参数。
+- **会呼吸的圣堂**：五只水母以薄荷青/淡紫半透明材质缓慢浮沉、张合并转向；海藻通过 `shaders/swaying_seaweed.gdshader` 从根部到叶尖摆动；暖色与冷青色像素薄雾、浪花短线和圣堂基座涟漪共同构成清晨潮汐。
+- **潮汐归途**：玫瑰金螺旋漩涡 `TideGatePortal` 位于圣堂右侧水面，配合环状像素涟漪、环绕的余烬像素和粉色点光；小船可实际驾驶穿过触发范围，返回秘境之海。
+- **共用驾船手感**：同一套 `boat_controller.gd` 凸包碰撞与 `orbit_camera.gd` 环绕相机；圣堂与主场景共用无界解析海面与跟随相机，不设椭圆或水盘边界；9 个实体部件生成静态碰撞，抵达泊位位于无碰撞的开阔水面。完全停船且无输入时跳过物理移动，避免无意义的 `move_and_slide`。
+
+## 遗迹外墙（可驾驶的雾海场景）
+
+第三场景不再只是静态模型研究：可用 `WASD` / 方向键驾驶同一艘像素帆船，前进、后退、转向、凸包碰撞、随世界波峰浮沉、俯仰、横摇、船边白沫及尾迹全部生效。遗迹与台阶由小型圆柱浅滩碰撞保护，其余整片无界海面均可航行。底部提示同步显示驾船、`Q/E` 旋转和滚轮缩放。
+
+- `scripts/exterior_fog.gd` 配合 `shaders/exterior_height_fog.gdshader`、`shaders/exterior_light_scatter.gdshader` 构成深度感知的连续雾：在原生视口内解析积分高度密度、RGB 分通道消光、暗部染色和上限为 `0.91` 的不透明度，没有雾气平面片或屏幕颗粒贴图。
+- 暖金边光来自对深度缓冲的 16 次定向采样，受建筑遮挡形成放射状体积阴影；程序化微尘与缓慢漂移的光幕再将其分成柔和光柱。水表面在自身着色器内应用同样的消光和暖色波纹，因此斜射光能连续跨过水面、船帆与石墙，而不会只停在海面上方。旧的三片 Orthographic billboard 雾袋及其动画已删除。
+
+## 海底神庙（场景 C）
+
+原始 `scene_c.glb` 的海神雕像、三叉戟、祭坛、灯盏、植物和碎石共 21 个部件全部保留。Blender 管线将 994,464 顶点 / 1,455,566 三角形优化为 17,632 顶点 / 35,261 三角形；主雕像与祭坛使用 256px 限色贴图，其余部件使用 128/96/64px 贴图，统一为 64 色深海石材、青绿、金色系。运行时使用原生 640×360 视口、低对比度世界空间水纹、轻微漂浮微粒和 Q/E 环绕相机，不生成小船或碰撞驾驶逻辑。
+
+- `assets/undersea_temple/undersea_temple_pixel.glb`：独立低模 GLB。
+- `source/undersea_temple_pixel.blend`：可编辑 Blender 源文件。
+- `tools/optimize_undersea_temple.py`：可重复执行的减面、清面、限色和导出管线。
+- `scenes/undersea_temple.tscn`、`scripts/undersea_temple.gd`：第四场景及独立灯光、水座、动画与 UI。
+- `scripts/undersea_temple_smoke_test.gd`：网格、贴图、三角形预算、相机与四按钮回归。
+
+## 像素化管线
+
+1. Blender 导入原始 `environment.glb` 和 `boat.glb`。
+2. 先焊接 glTF 在 UV/法线接缝处拆开的重复顶点，再按部件 Decimate，从 674811 顶点降为 34333 顶点。
+3. 清除重复面、退化面和松散顶点；封闭海岛的意外开放边界，保留船舱开口，重新计算法线并保留必要硬边。
+4. 贴图降为 128/96/64 像素，映射到统一的 48 色调色板，并用邻域众数滤波去掉孤立杂点。
+5. 导出独立 GLB，并保留可编辑的 Blender 源文件。
+6. Godot 使用最近邻+mipmap、640×360（16:9）内部视口和整数倍放大，增加低面数切面水座、像素水纹、传送门和船体动画；小场景使用单级短距离阴影，不使用反向壳描边。
+7. 传送门根据 `tripo_part_1` 的实际包围盒对齐：门洞位于 YZ 平面，核心绕 Y 旋转 90°，宽度和高度按门洞尺寸计算。
+
+没有全屏噪点、随机颗粒或高成本后处理。
+
+## 关键文件
+
+- `tools/optimize_mystic_island.py`：Blender 减面、限色贴图、GLB/Blend 导出。
+- `source/mystic_island_pixel.blend`：可继续编辑的 Blender 场景，该目录被 Godot 忽略。
+- `assets/mystic_island_pixel.glb`：12 个海岛网格。
+- `assets/mystic_boat_pixel.glb`：船体和帆 2 个网格。
+- `scripts/mystic_island.gd`：45° 正交构图、模型、灯光和动画。
+- `scripts/boat_controller.gd`：WASD/方向键船体控制、凸包碰撞与无限水域航行。
+- `scripts/orbit_camera.gd`：Q/E 平滑环绕与滚轮缩放相机。
+- `scripts/water_color_controls.gd`：三个水面场景共用的实时浅水/深色调色面板。
+- `scripts/ocean_water.gd`、`shaders/ocean_surface.gdshader`、`shaders/ocean_seabed.gdshader`：无界解析波场、世界锚定波格、真实几何位移、PBR 高光、平面反射、浅深水混合、起伏沙床、12 槽交互波和四点浮力采样。
+- `scripts/ocean_reflection.gd`：随船的低分辨率真实场景平面反射与坡度/菲涅耳调制。
+- `scripts/ocean_foam_trail.gd`、`shaders/ocean_foam.gdshader`：世界空间船体轮廓白沫发射器、持久丝状尾迹与程序化破碎纹理。
+- `shaders/pixel_portal.gdshader`：传送门色带与螺旋。
+- `scripts/island_smoke_test.gd`：模型、船控制与真实碰撞、Q/E 相机、传送门和动画回归验证。
+- `scripts/ocean_smoke_test.gd`：完整取景波格、GPU 顶点位移与真实材质、世界锚定重定位零误差、多点高度/法线动画、浪峰明暗、丝状尾迹和独立交互高度验证。
+- `scripts/water_performance_test.gd`：真实渲染帧间隔、P95 与慢帧统计。
+- `scripts/island_preview.gd`：无损 PNG 帧捕获。
+- `tools/export_mystic_preview.py`：无抖动共享调色板 GIF 导出。
+- `assets/church_ruins_pixel.glb`：晨雾圣堂遗址的减面限色模型（19 个网格，由 `tools/optimize_church_ruins.py` 生成）。
+- `scenes/church.tscn`、`scripts/church_diorama.gd`：晨雾圣堂主场景与全部布景/动画/交互逻辑。
+- `shaders/rose_window.gdshader`、`shaders/rose_window_halo.gdshader`、`shaders/tide_gate.gdshader`、`shaders/morning_mist.gdshader`、`shaders/swaying_seaweed.gdshader`：圣堂专属着色器；水面使用上述共用连续海浪。
+- `scripts/scene_travel.gd`、`shaders/pixel_travel.gdshader`：双向传送门自动加载、抵达泊位交接与像素溶解过渡。
+- `scripts/scene_switcher.gd`：四个场景共用的右上角点击切换栏、当前项高亮与转场锁定。
+- `scripts/scene_switch_ui_smoke_test.gd`：真实 GUI 鼠标事件依次点击圣堂、外墙、神庙、海岛并验证目标场景、外墙船只与雾气实例及按钮状态。
+- `scenes/church_exterior.tscn`、`scripts/church_exterior.gd`：独立可驾驶的遗迹外墙雾海场景；`scripts/church_exterior_smoke_test.gd` 验证模型统计、Q/E、WASD 驾驶、船体浸浮和雾气挂载。
+- `scripts/chapel_smoke_test.gd`：圣堂结构、动态元素、提示、Q/E 相机与真实雕像网格碰撞回归验证。
+- `scripts/travel_smoke_test.gd`：真实按键驾驶 + 传送门往返端到端验证。
+- `scripts/church_preview.gd`、`scenes/church_preview.tscn`、`tools/export_church_preview.py`：晨雾圣堂预览帧捕获与无抖动 GIF 导出。
+- `docs/REBUILD_REPORT.md`：场景 B 的人工可读重建审计报告（基线统计、逐部件减面表、贴图/GLB 验证、实现说明与回归证据）；机器可读数据见 `tools_out/church_source_audit.json` 与 `tools_out/church_optimization_report.json`，优化前诊断图见 `tools_out/before/`。
+
+## 重新生成资产
+
+```powershell
+& 'D:\software\Blender\blender.exe' -b --python 'D:\AI\Project\godotGame\tools\optimize_mystic_island.py'
+& 'D:\software\Blender\blender.exe' -b -t 8 --python-exit-code 1 --python 'D:\AI\Project\godotGame\tools\optimize_undersea_temple.py'
+& 'D:\software\godot\Godot_v4.7.2-stable_win64.exe\Godot_v4.7.2-stable_win64_console.exe' --headless --path 'D:\AI\Project\godotGame' --editor --import --quit
+```
+
+## 渲染预览
+
+```powershell
+& 'D:\software\godot\Godot_v4.7.2-stable_win64.exe\Godot_v4.7.2-stable_win64.exe' --path 'D:\AI\Project\godotGame' --audio-driver Dummy --fixed-fps 12 'res://scenes/island_preview.tscn'
+& 'C:\Users\Administrator\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe' 'D:\AI\Project\godotGame\tools\export_mystic_preview.py'
+```
+
+输出：`render/mystic_island_preview.gif`、`render/mystic_island_preview.png` 和原生 480×360 的 `render/mystic_island_native.png`。
+
+晨雾圣堂预览：
+
+```powershell
+& 'D:\software\godot\Godot_v4.7.2-stable_win64.exe\Godot_v4.7.2-stable_win64_console.exe' --path 'D:\AI\Project\godotGame' --resolution 480x360 'res://scenes/church_preview.tscn'
+& 'C:\Users\Administrator\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe' 'D:\AI\Project\godotGame\tools\export_church_preview.py'
+```
+
+输出：`render/dawn_chapel_preview.gif`（72 帧，共享 128 色调色板、无抖动）、`render/dawn_chapel_preview.png`（960×720 最近邻放大）和原生 480×360 的 `render/dawn_chapel_native.png`。
+
+海底神庙预览：
+
+```powershell
+& 'D:\software\godot\Godot_v4.7.2-stable_win64.exe\Godot_v4.7.2-stable_win64_console.exe' --path 'D:\AI\Project\godotGame' --audio-driver Dummy --rendering-method gl_compatibility --fixed-fps 12 'res://scenes/undersea_temple_preview.tscn'
+& 'C:\Users\Administrator\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe' 'D:\AI\Project\godotGame\tools\package_undersea_temple.py'
+```
+
+输出：`render/undersea_temple_preview.gif`、`render/undersea_temple_preview.png`、`render/undersea_temple_native.png` 和 `render/undersea_temple_comparison.png`。完整优化数据与命令见 [海底神庙优化报告](docs/undersea_temple_optimization.md)。
+
+## 验证
+
+```powershell
+& 'D:\software\godot\Godot_v4.7.2-stable_win64.exe\Godot_v4.7.2-stable_win64_console.exe' --headless --path 'D:\AI\Project\godotGame' --script 'res://scripts/island_smoke_test.gd'
+```
+
+验证覆盖：12 个海岛静态碰撞体、船体凸包、测试墙阻挡、真实海岛碰撞、船前进、16:9 原生视口、船体朝向、扩大后的开放水域边界、视觉浮动、Q/E 相机旋转、滚轮缩放、实时调色、三维船浪、点击波纹，以及传送门平面和高度。
+
+水面专项回归（无需窗口）：
+
+```powershell
+& 'D:\software\godot\Godot_v4.7.2-stable_win64.exe\Godot_v4.7.2-stable_win64_console.exe' --headless --path 'D:\AI\Project\godotGame' --script 'res://scripts/ocean_smoke_test.gd'
+```
+
+该项检查波格连续性与世界锚定、GPU 顶点位移及 PBR/反射/浪峰光照、航行浮体、32 点凸包航行、点击波源、程序化沙床和丝状尾迹。实际 OpenGL 运行则单独使用 `scripts/water_performance_test.gd` 采样，不只依赖无头环境的脚本断言。
+
+晨雾圣堂与双向传送门：
+
+```powershell
+& 'D:\software\godot\Godot_v4.7.2-stable_win64.exe\Godot_v4.7.2-stable_win64_console.exe' --headless --path 'D:\AI\Project\godotGame' --script 'res://scripts/chapel_smoke_test.gd'
+& 'D:\software\godot\Godot_v4.7.2-stable_win64.exe\Godot_v4.7.2-stable_win64_console.exe' --headless --path 'D:\AI\Project\godotGame' --script 'res://scripts/travel_smoke_test.gd'
+```
+
+验证覆盖：圣堂 19 个网格、9 个静态碰撞体、玫瑰窗/光晕/漩涡着色器、三盏氛围灯、5 只水母、6 片薄雾、36 粒尘埃与余烬、提示显隐、视觉浮动、船头朝向、扩大后的水域限位、Q/E 相机；以及持续按住 `W` 驾驶真实 `CharacterBody3D` 撞向导入的天使雕像网格，确认 `Collision_AngelStatue` 连续 53 个物理帧产生滑移接触，船体沿雕像侧面偏转而不是穿透（`collision_first_hit=50`、`collision_travel=8.563`）；以及仅用 `W/A/D` 从海岛出生点驶入传送门触发区、按 `F` 溶解切到圣堂并应用抵达泊位、再从圣堂泊位实际驾驶到潮汐漩涡、按 `F` 返回海岛并应用返程泊位，确认过渡遮罩与抵达姿态均被正确消费。
+
+海底神庙与四场景 UI 点击回归：
+
+```powershell
+& 'D:\software\godot\Godot_v4.7.2-stable_win64.exe\Godot_v4.7.2-stable_win64_console.exe' --path 'D:\AI\Project\godotGame' --audio-driver Dummy --rendering-method gl_compatibility --script 'res://scripts/scene_switch_ui_smoke_test.gd'
+& 'D:\software\godot\Godot_v4.7.2-stable_win64.exe\Godot_v4.7.2-stable_win64_console.exe' --path 'D:\AI\Project\godotGame' --audio-driver Dummy --rendering-method gl_compatibility --script 'res://scripts/undersea_temple_smoke_test.gd'
+```
+
+测试发送真实鼠标移动、按下和释放事件，完成 `秘境之海 → 晨雾圣堂 → 遗迹外墙 → 海底神庙 → 秘境之海`，并检查当前项高亮、转场锁定、遮罩退出、三座驾驶场景的小船控制器与雾气，以及神庙研究场景不生成小船。四个实际画面保存在 `render/scene_switch_ui/`，其中外墙最新画面为 `render/exterior_golden_mist.png`。神庙单独测试还检查 21 个网格、35,261 三角形、材质完整、贴图不超过 256px、Q/E 旋转和第四按钮状态。

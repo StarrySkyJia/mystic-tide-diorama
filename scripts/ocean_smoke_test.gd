@@ -1,0 +1,122 @@
+extends SceneTree
+
+var _failures: Array[String] = []
+
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+
+func _check(condition: bool, label: String) -> void:
+	if not condition:
+		_failures.append(label)
+
+
+func _run() -> void:
+	var scene := (load("res://scenes/main.tscn") as PackedScene).instantiate()
+	root.add_child(scene)
+	for frame in range(35):
+		await process_frame
+	var water := scene.get("water") as Node3D
+	var surface := water as MeshInstance3D
+	var lattice := water.get_node_or_null("WaveLattice") as MeshInstance3D
+	_check(surface != null and lattice != null and lattice.mesh is PlaneMesh, "continuous world-space wave lattice")
+	var bounds := lattice.mesh.get_aabb()
+	_check(bounds.size.x >= 72.0 and bounds.size.z >= 72.0, "dense wave tile covers the full orthographic frustum at every zoom")
+	var shader := (surface.material_override as ShaderMaterial).shader
+	_check(shader.get_code().contains("VERTEX.y = wave.x"), "GPU vertex displacement")
+	var surface_code := shader.get_code()
+	var seabed_code := ((water.get_node("EndlessSeabed") as MeshInstance3D).material_override as ShaderMaterial).shader.get_code()
+	_check(surface_code.contains("organic_field") and seabed_code.contains("organic_field"), "both surface shading and caustics come from warped procedural noise")
+	_check(not surface_code.contains("crest_band") and not seabed_code.contains("sin(p.x * 1.25)"), "no periodic stripe or grid patterns remain")
+	_check(not surface_code.contains("render_mode unshaded") and surface_code.contains("specular_schlick_ggx"), "water uses lit dielectric shading instead of unlit pigment")
+	_check(surface_code.contains("EMISSION = reflection_emission") and surface_code.contains("ROUGHNESS = roughness") and surface_code.contains("body_emission"), "filtered body light, roughness and reflections are separate controls")
+	_check(surface_code.contains("v_elevation = wave.x") and surface_code.contains("mix(1.0, 0.75 + 0.43 * swell_light, geometry_sheen)"), "lit swell shoulders and troughs come from displaced vertex height")
+	_check(float((surface.material_override as ShaderMaterial).get_shader_parameter("geometry_sheen")) > 0.1, "main scene enables geometric swell shading")
+	_check(seabed_code.contains("ALBEDO = sand") and seabed_code.contains("bed_height") and surface_code.contains("mix(clarity_shallow, clarity_deep"), "procedural seabed stays visible through filtered transparent water")
+	var point := Vector3(11.0, 0.0, 5.0)
+	var probes: Array[Vector3] = [point, Vector3(6.0, 0.0, 5.0), Vector3(0.0, 0.0, 8.0), Vector3(-8.0, 0.0, 4.0), Vector3(3.0, 0.0, -4.0)]
+	var start_time := float(water.get("_time"))
+	var initial_heights: Array[float] = []
+	for probe in probes:
+		initial_heights.append(float(water.call("sample_height", probe)))
+	var normal_0 := water.call("sample_normal", point) as Vector3
+	water.set("_time", start_time + 1.0)
+	var max_height_delta := 0.0
+	for index in range(probes.size()):
+		var height_delta := absf(float(water.call("sample_height", probes[index])) - initial_heights[index])
+		max_height_delta = maxf(max_height_delta, height_delta)
+	var normal_1 := water.call("sample_normal", point) as Vector3
+	_check(max_height_delta > 0.04, "ocean height animates")
+	_check(normal_0.distance_to(normal_1) > 0.015, "ocean normals animate")
+	water.set("_time", start_time)
+	var boat := scene.get("boat_root") as CharacterBody3D
+	var boat_visual := boat.get_node("BoatVisual") as Node3D
+	var resting_hull: Vector3 = water.call("sample_hull", boat.global_position, boat.global_transform.basis)
+	var resting_surface := resting_hull.x
+	var resting_gap := boat_visual.global_position.y - resting_surface
+	_check(absf(resting_gap) < 0.04, "boat visual sits on the sampled ocean surface")
+	var lattice_before_follow := lattice.global_position
+	var start := boat.global_position
+	Input.action_press("boat_forward")
+	for frame in range(90):
+		await process_frame
+	Input.action_release("boat_forward")
+	_check(boat.global_position.distance_to(start) > 0.5, "boat sailing")
+	_check(lattice.global_position.x != lattice_before_follow.x or lattice.global_position.z != lattice_before_follow.z, "wave lattice follows the moving boat")
+	await create_timer(0.75).timeout
+	var sailing_hull: Vector3 = water.call("sample_hull", boat.global_position, boat.global_transform.basis)
+	var sailing_surface := sailing_hull.x
+	var sailing_gap := boat_visual.global_position.y - sailing_surface
+	_check(absf(sailing_gap) < 0.04, "moored boat hull follows the surface after sailing")
+	var foam := water.get("_foam") as MultiMeshInstance3D
+	var living_foam := 0
+	var lip_strands := 0
+	var prop_wash := 0
+	for particle in foam.get("_particles"):
+		if bool(particle["alive"]):
+			living_foam += 1
+			if absf(float(particle["kind"]) - 0.12) < 0.001:
+				lip_strands += 1
+			elif absf(float(particle["kind"]) - 0.54) < 0.001:
+				prop_wash += 1
+	_check(living_foam >= 16 and lip_strands >= 4 and prop_wash >= 4, "persistent outer lip filaments and translucent prop wash")
+	_check(foam.multimesh.use_custom_data and foam.multimesh.mesh.get_surface_count() == 1 and (foam.material_override as ShaderMaterial).shader.get_code().contains("fbm"), "wake uses shader-eroded ribbons on world-space quads, not sprite dots")
+	water.call("emit_ripple", point, 1.35, 1.3)
+	await create_timer(0.22).timeout
+	var interaction_height: float = water.call("sample_interaction_displacement", point)
+	var total_height: float = water.call("sample_height", point)
+	var base_height: float = water.global_position.y + float(water.call("sample_base_displacement", Vector2(point.x, point.z)))
+	_check(absf(interaction_height) > 0.02, "interactive height displacement")
+	var interaction_residual := total_height - base_height - interaction_height
+	_check(absf(interaction_residual) < 0.0002, "ripple contributes to rendered height")
+
+	# Teleporting the traveler must translate only the sampling window. The
+	# analytic swell at fixed world positions is invariant, so there is no seam
+	# or wave that jumps when the lattice re-centers on another cell.
+	var invariant_probes: Array[Vector2] = [Vector2(4.1, -2.3), Vector2(35.9, 0.4), Vector2(37.0, -0.1), Vector2(0.0, 36.0)]
+	var before_move: Array[float] = []
+	for probe in invariant_probes:
+		before_move.append(float(water.call("sample_base_displacement", probe)))
+	boat.global_position = Vector3(33.10, boat.global_position.y, -7.20)
+	water.call("_follow_traveler", true)
+	var center := water.get("_surface_center") as Vector2
+	_check(absf(center.x - 33.0) < 0.001 and absf(center.y + 7.125) < 0.001, "traveler re-centers the lattice on a whole world-space cell")
+	_check((lattice.position - Vector3(center.x, 0.0, center.y)).length() < 0.00001, "rendered mesh and physics share the same lattice transform")
+	var max_boundary_error := 0.0
+	for index in range(invariant_probes.size()):
+		max_boundary_error = maxf(max_boundary_error, absf(float(water.call("sample_base_displacement", invariant_probes[index])) - before_move[index]))
+	_check(max_boundary_error < 0.000001, "swell stays stationary in world space across lattice updates")
+	print("OCEAN_SMOKE_TEST ", "PASS" if _failures.is_empty() else "FAIL",
+		" tile=", bounds.size, " lattice_shift=", center,
+		" max_height_delta=", snappedf(max_height_delta, 0.0001),
+		" normal_delta=", snappedf(normal_0.distance_to(normal_1), 0.0001),
+		" living_foam=", living_foam,
+		" lip_strands=", lip_strands, " prop_wash=", prop_wash,
+		" resting_gap=", snappedf(resting_gap, 0.0001),
+		" sailing_gap=", snappedf(sailing_gap, 0.0001),
+		" interaction_height=", snappedf(interaction_height, 0.0001),
+		" interaction_residual=", snappedf(interaction_residual, 0.00001),
+		" world_anchor_error=", snappedf(max_boundary_error, 0.000001),
+		" failures=", _failures)
+	quit(0 if _failures.is_empty() else 1)
