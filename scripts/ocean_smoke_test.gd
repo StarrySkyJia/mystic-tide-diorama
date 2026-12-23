@@ -76,9 +76,12 @@ func _run() -> void:
 	var ribbon_quads := int(wake_now["ribbon_quads"])
 	var inward_quads := int(wake_now["inward_quads"])
 	var minimum_lane_offset := float(wake_now["minimum_lane_offset"])
+	var stern_quads := int(wake_now["stern_quads"])
+	var stern_center_error := float(wake_now["stern_center_error"])
 	var sailing_contact: Dictionary = contact.call("get_contact_summary")
 	_check(left_quads >= 4 and right_quads >= 4 and absi(left_quads - right_quads) <= 2 and ribbon_quads == left_quads + right_quads, "one continuous stern ribbon per quarter, emitted in matched pairs")
 	_check(inward_quads == 0 and minimum_lane_offset > 0.05, "each stern ribbon starts on its own quarter and diverges outward without crossing the other lane")
+	_check(stern_quads >= 4 and stern_center_error < 0.06, "short aerated froth is emitted on the centerline immediately behind the transom")
 	_check(int(sailing_contact["spray_active"]) >= 4, "sailing hull throws real bow spray")
 	await create_timer(0.75).timeout
 	var sailing_hull: Vector3 = water.call("sample_hull", boat.global_position, boat.global_transform.basis)
@@ -87,6 +90,7 @@ func _run() -> void:
 	_check(absf(sailing_gap) < 0.04, "moored boat hull follows the surface after sailing")
 	var foam_code := (foam.material_override as ShaderMaterial).shader.get_code()
 	_check(foam.multimesh.use_custom_data and foam.multimesh.mesh.get_surface_count() == 1 and foam_code.contains("foam_fbm") and foam_code.contains("solid_core") and foam_code.contains("shoulder_alpha"), "wake uses shader-eroded ribbons with a crisp core and translucent shoulder, not sprite dots")
+	_check(foam_code.contains("stern_froth(") and foam_code.contains("foam_state.z > 0.5") and foam_code.contains("mix(0.355, 0.620, age)"), "stern froth has its own world-anchored, age-eroded shader branch without replacing either ribbon")
 	water.call("emit_ripple", point, 1.35, 1.3)
 	await create_timer(0.22).timeout
 	var interaction_height: float = water.call("sample_interaction_displacement", point)
@@ -118,6 +122,7 @@ func _run() -> void:
 		" normal_delta=", snappedf(normal_0.distance_to(normal_1), 0.0001),
 		" wake_ribbons=", ribbon_quads, " left=", left_quads, " right=", right_quads,
 		" inward_quads=", inward_quads, " wake_lane_min=", snappedf(minimum_lane_offset, 0.0001),
+		" stern_quads=", stern_quads, " stern_center_error=", snappedf(stern_center_error, 0.000001),
 		" shore_sites=", rest_contact["shore_sites"],
 		" crest_lifted_sites=", rest_contact["crest_lifted_sites"],
 		" sailing_spray=", sailing_contact["spray_active"],

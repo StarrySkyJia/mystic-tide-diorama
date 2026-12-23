@@ -1,20 +1,22 @@
 extends MultiMeshInstance3D
 
-## Two coherent stern ribbons, one per quarter. Emission distance, lateral
-## drift and tangent come from the measured hull and real boat velocity, so
-## the wake is a pair of continuous curves rather than a cloud of foam flakes.
-## Every quad rides the same wave field as buoyancy. The shader supplies a
-## crisp aerated core with a translucent turquoise shoulder; no sprite or
-## bitmap is involved.
+## Two coherent stern ribbons, one per quarter, plus a short-lived aerated
+## wash directly behind the transom. Emission distance, lateral drift and
+## tangent come from the measured hull and real boat velocity. Every quad
+## rides the same wave field as buoyancy. The shader supplies a crisp ribbon
+## core, its translucent turquoise shoulder, and torn froth for the stern
+## wash; no sprite or bitmap is involved.
 const FOAM_SHADER := preload("res://shaders/ocean_foam.gdshader")
 const FOAM_CAPACITY := 256
 const TRAIL_SPACING := 0.055
+const STERN_EMIT_EVERY := 2
 
 var ocean: Node3D
 var boat: Node3D
 var _particles: Array[Dictionary] = []
 var _cursor := 0
 var _travel_since_emit := 0.0
+var _emission_count := 0
 var _last_boat_position := Vector3.ZERO
 var _elapsed := 0.0
 
@@ -37,22 +39,32 @@ func _ready() -> void:
 			"right": Vector2(1.0, 0.0), "side": 1.0, "speed": 0.0,
 			"emitter_center": Vector2.ZERO, "lateral_drift": 0.0, "back_drift": 0.0, "age": 0.0, "life": 1.0,
 			"length": 0.1, "width": 0.1, "growth_width": 1.0, "growth_length": 1.0,
-			"seed": 0.0, "opacity": 1.0,
+			"seed": 0.0, "opacity": 1.0, "kind": 0.0,
 		})
 		_park(index)
 	set_process(false)
 
 
 func get_wake_summary() -> Dictionary:
-	var active := 0
+	var ribbon_active := 0
 	var left_active := 0
 	var right_active := 0
+	var stern_active := 0
+	var stern_center_error := 0.0
 	var inward_quads := 0
 	var minimum_lane_offset := INF
 	for particle in _particles:
 		if not bool(particle["alive"]):
 			continue
-		active += 1
+		var kind := float(particle["kind"])
+		if kind > 0.5:
+			stern_active += 1
+			var stern_emitter: Vector2 = particle["emitter_center"]
+			var stern_origin: Vector2 = particle["origin"]
+			var stern_right: Vector2 = particle["right"]
+			stern_center_error = maxf(stern_center_error, absf((stern_origin - stern_emitter).dot(stern_right)))
+			continue
+		ribbon_active += 1
 		var side := float(particle["side"])
 		if side < 0.0:
 			left_active += 1
@@ -73,7 +85,8 @@ func get_wake_summary() -> Dictionary:
 			inward_quads += 1
 		minimum_lane_offset = minf(minimum_lane_offset, start_offset + maxf(outward_travel, 0.0))
 	return {
-		"ribbon_quads": active, "left_quads": left_active, "right_quads": right_active,
+		"ribbon_quads": ribbon_active, "left_quads": left_active, "right_quads": right_active,
+		"stern_quads": stern_active, "stern_center_error": stern_center_error,
 		"inward_quads": inward_quads, "minimum_lane_offset": minimum_lane_offset,
 	}
 
@@ -99,6 +112,9 @@ func _process(delta: float) -> void:
 		while _travel_since_emit >= TRAIL_SPACING and steps < 4:
 			_travel_since_emit -= TRAIL_SPACING
 			_emit_pair(speed, speed_ratio)
+			_emission_count += 1
+			if _emission_count % STERN_EMIT_EVERY == 0:
+				_emit_stern_froth(speed, speed_ratio)
 			steps += 1
 		if steps == 4:
 			_travel_since_emit = minf(_travel_since_emit, TRAIL_SPACING)
@@ -148,7 +164,48 @@ func _emit_pair(speed: float, speed_ratio: float) -> void:
 		particle["growth_length"] = 1.18
 		particle["seed"] = absf(_noise(53 + _cursor))
 		particle["opacity"] = opacity
+		particle["kind"] = 0.0
 		_cursor = (_cursor + 1) % FOAM_CAPACITY
+
+
+func _emit_stern_froth(speed: float, speed_ratio: float) -> void:
+	var strength := smoothstep(0.04, 0.42, speed_ratio)
+	if strength <= 0.01:
+		return
+	var forward := -boat.global_transform.basis.z.normalized()
+	var right := boat.global_transform.basis.x.normalized()
+	var fwd := Vector2(forward.x, forward.z).normalized()
+	var rgt := Vector2(right.x, right.z).normalized()
+	var boat_xz := Vector2(boat.global_position.x, boat.global_position.z)
+	var stern := boat_xz + rgt * _boat_center().x - fwd * _boat_metric("hull_stern_distance", 1.42)
+	var index := _cursor
+	# Keep the froth centred on the transom, just on its downstream face. It is
+	# thin and ragged from the first frame, spreads while decelerating in the
+	# water, and is short-lived so it breaks up into the two quarter ribbons.
+	var origin := stern - fwd * (0.026 + absf(_noise(37 + index)) * 0.012)
+	var life := 0.28 + speed_ratio * 0.17 + absf(_noise(67 + index)) * 0.08
+	var length := (0.215 + speed_ratio * 0.055) * (0.94 + absf(_noise(11 + index)) * 0.12)
+	var width := (0.39 + speed_ratio * 0.09) * (0.95 + absf(_noise(17 + index)) * 0.10)
+	var particle := _particles[index]
+	particle["alive"] = true
+	particle["origin"] = origin
+	particle["forward"] = fwd
+	particle["right"] = rgt
+	particle["side"] = 0.0
+	particle["emitter_center"] = stern
+	particle["speed"] = speed
+	particle["lateral_drift"] = 0.0
+	particle["back_drift"] = 0.022 + 0.020 * speed_ratio
+	particle["age"] = 0.0
+	particle["life"] = life
+	particle["length"] = length
+	particle["width"] = width
+	particle["growth_width"] = 0.86
+	particle["growth_length"] = 0.78
+	particle["seed"] = absf(_noise(83 + index) * 0.5 + 0.5)
+	particle["opacity"] = strength * (0.86 + absf(_noise(71 + index)) * 0.10)
+	particle["kind"] = 1.0
+	_cursor = (_cursor + 1) % FOAM_CAPACITY
 
 
 func _update_particles(delta: float) -> void:
@@ -178,14 +235,16 @@ func _update_particles(delta: float) -> void:
 		tangent = tangent.normalized()
 		var width := float(particle["width"]) * (1.0 + t * float(particle["growth_width"]))
 		var length := float(particle["length"]) * (1.0 + t * float(particle["growth_length"]))
-		var fade_in := clampf(age / 0.055, 0.0, 1.0)
-		var opacity := float(particle["opacity"]) * pow(1.0 - t, 0.78) * fade_in
-		_place_foam(index, point, tangent, length, width, float(particle["seed"]), t, opacity)
+		var kind := float(particle["kind"])
+		var fade_in := clampf(age / (0.034 if kind > 0.5 else 0.055), 0.0, 1.0)
+		var fade_power := 1.16 if kind > 0.5 else 0.78
+		var opacity := float(particle["opacity"]) * pow(1.0 - t, fade_power) * fade_in
+		_place_foam(index, point, tangent, length, width, float(particle["seed"]), t, opacity, kind)
 
 
 func _place_foam(
 	index: int, point: Vector2, tangent: Vector2, length: float, width: float,
-	seed: float, age: float, opacity: float
+	seed: float, age: float, opacity: float, kind: float
 ) -> void:
 	var surface_height: float = ocean.call("sample_height", Vector3(point.x, 0.0, point.y))
 	var base_level: float = ocean.get("water_level")
@@ -195,7 +254,7 @@ func _place_foam(
 	var z_axis := Vector3(-direction.y, 0.0, direction.x) * width
 	var basis := Basis(x_axis, Vector3.UP, z_axis)
 	multimesh.set_instance_transform(index, Transform3D(basis, Vector3(point.x, height, point.y)))
-	multimesh.set_instance_custom_data(index, Color(age, seed, 0.12, clampf(opacity, 0.0, 1.0)))
+	multimesh.set_instance_custom_data(index, Color(age, seed, kind, clampf(opacity, 0.0, 1.0)))
 
 
 func _park(index: int) -> void:
