@@ -150,11 +150,12 @@ float hull_height(vec2 p) {
 	float beam = hull_dims.x;
 	float bow = hull_dims.y;
 	float stern = hull_dims.z;
-	// Bow crest: Gaussian ridge centred just ahead of the stem. The lateral
-	// width grows with the distance ahead, so the crest fans into a V.
-	float bow_ahead = lng - (bow + 0.10);
-	float bow_width = beam * 0.95 + max(bow_ahead, 0.0) * 1.05;
-	float height = 0.190 * speed_ratio
+	// Bow crest: a compact hump hugging the stem. The water the hull displaces
+	// rides up beside the planking, not a wide plow wave fanning forward — the
+	// dominant wave pattern must read as trailing behind the boat.
+	float bow_ahead = lng - (bow + 0.05);
+	float bow_width = beam * 0.90 + max(bow_ahead, 0.0) * 0.45;
+	float height = 0.115 * speed_ratio
 		* exp(-bow_ahead * bow_ahead / 0.36)
 		* exp(-lat * lat / max(bow_width * bow_width, 0.0001));
 	// Side trough: water dragged down just outside the planking, fading at
@@ -169,7 +170,7 @@ float hull_height(vec2 p) {
 	float wash_mask = smoothstep(-0.20, 0.05, behind);
 	float wash_center = behind - 0.15;
 	float wash_width = beam * 0.62 + max(behind, 0.0) * 0.62;
-	height -= 0.135 * speed_ratio * wash_mask
+	height -= 0.155 * speed_ratio * wash_mask
 		* exp(-wash_center * wash_center / 0.36)
 		* exp(-lat * lat / max(wash_width * wash_width, 0.0001));
 	return height * move;

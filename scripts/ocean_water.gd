@@ -131,6 +131,18 @@ func set_water_colors(shallow: Color, deep: Color) -> void:
 	_sync_static_uniforms()
 
 
+## Scene-specific grading for the shared procedural wake, contact lace and
+## spray.  Colors climb from a cool turquoise edge through a soft body to a
+## restrained light; no scene needs a bitmap or a second particle system.
+func set_wake_light_palette(
+		edge: Color, body: Color, light: Color, gain := 0.78, feather := 0.0
+) -> void:
+	if _foam:
+		_foam.call("set_crest_light", edge, body, light, gain, feather)
+	if _contact_fx:
+		_contact_fx.call("set_crest_light", edge, body, light, gain)
+
+
 func register_interactor(body: Node3D, _interaction_radius := 0.72) -> void:
 	for data in _interactors:
 		if data["body"] == body:
@@ -475,11 +487,12 @@ func _hull_field(point: Vector2) -> float:
 	var beam := _body_metric(body, "hull_half_beam", 0.535)
 	var bow := _body_metric(body, "hull_bow_distance", 1.40)
 	var stern := _body_metric(body, "hull_stern_distance", 1.42)
-	# Bow crest: Gaussian ridge centred just ahead of the stem. The lateral
-	# width grows with the distance ahead, so the crest fans into a V.
-	var bow_ahead := lng - (bow + 0.10)
-	var bow_width := beam * 0.95 + maxf(bow_ahead, 0.0) * 1.05
-	var height := 0.190 * speed_ratio \
+	# Bow crest: a compact hump hugging the stem. The water the hull displaces
+	# rides up beside the planking, not a wide plow wave fanning forward — the
+	# dominant wave pattern must read as trailing behind the boat.
+	var bow_ahead := lng - (bow + 0.05)
+	var bow_width := beam * 0.90 + maxf(bow_ahead, 0.0) * 0.45
+	var height := 0.115 * speed_ratio \
 		* exp(-bow_ahead * bow_ahead / 0.36) \
 		* exp(-lat * lat / maxf(bow_width * bow_width, 0.0001))
 	# Side trough: water dragged down just outside the planking, fading at
@@ -494,7 +507,7 @@ func _hull_field(point: Vector2) -> float:
 	var wash_mask := smoothstep(-0.20, 0.05, behind)
 	var wash_center := behind - 0.15
 	var wash_width := beam * 0.62 + maxf(behind, 0.0) * 0.62
-	height -= 0.135 * speed_ratio * wash_mask \
+	height -= 0.155 * speed_ratio * wash_mask \
 		* exp(-wash_center * wash_center / 0.36) \
 		* exp(-lat * lat / maxf(wash_width * wash_width, 0.0001))
 	return height * move

@@ -15,6 +15,11 @@ func _initialize() -> void:
 func _run() -> void:
 	_scene = (load("res://scenes/main.tscn") as PackedScene).instantiate()
 	root.add_child(_scene)
+	# Match the user's screenshot heading: bow toward the bottom of the screen
+	# (toward the camera side), so the bow glow reads exactly as they saw it.
+	var boat := _scene.get_node_or_null("OptimizedMysticBoat") as CharacterBody3D
+	if boat:
+		boat.rotation = Vector3(0.0, PI, 0.0)
 	for frame in range(30):
 		await process_frame
 	DirAccess.make_dir_recursive_absolute("res://render/hull_frames")

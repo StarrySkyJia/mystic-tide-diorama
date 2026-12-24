@@ -110,7 +110,9 @@ func _run() -> void:
 	_check(inward_quads == 0 and minimum_lane_offset > 0.05, "each stern ribbon starts on its own quarter and diverges outward without crossing the other lane")
 	_check(stern_quads >= 4 and stern_center_error < 0.06, "short aerated froth is emitted on the centerline immediately behind the transom")
 	_check(int(sailing_contact["spray_active"]) >= 4, "sailing hull throws real bow spray")
-	await create_timer(0.75).timeout
+	# The deeper stern wash recovers for a moment after the propeller stops,
+	# so give the near-critically damped spring a full second to settle.
+	await create_timer(1.05).timeout
 	var sailing_hull: Vector3 = water.call("sample_hull", boat.global_position, boat.global_transform.basis)
 	var sailing_surface := sailing_hull.x
 	var sailing_gap := boat_visual.global_position.y - sailing_surface
