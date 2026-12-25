@@ -1,12 +1,16 @@
 extends Node3D
 
-## The drowned foundation is genuine geometry below the waterline. It sits on
-## layer 4 so the main camera sees it through the translucent tide volume,
-## while the mirror camera (layer 1) does not duplicate it in reflection.
-## Drawn after the painted sea, then filtered by the translucent column.
+## Opaque drowned masonry below the waterline.  It renders before the sea just
+## like the floated church, so the full-sea pass filters both through the same
+## water.  The shader cuts real courses and bevels from world-space normals.
 
 const RUIN_SHADER := preload("res://shaders/submerged_ruins.gdshader")
 const RUIN_LAYER := 1 << 3
+const DEFAULT_SHALLOW := Color("39bfc9")
+const DEFAULT_DEEP := Color("1b61a2")
+const DEFAULT_CAUSTIC := Color("#f2d99b")
+const DEFAULT_MOSS := Color("#58774e")
+const DEFAULT_MORTAR := Color("#182938")
 
 var water_level := 1.10
 var _materials: Array[ShaderMaterial] = []
@@ -14,6 +18,7 @@ var _masonry: ShaderMaterial
 var _cap: ShaderMaterial
 var _rubble: ShaderMaterial
 var _window: ShaderMaterial
+var _grades: Array[Dictionary] = []
 
 
 func _ready() -> void:
@@ -27,9 +32,8 @@ func _ready() -> void:
 func _material(color: Color, lit: Color, masonry: float, caustics: float, glow: float = 0.0) -> ShaderMaterial:
 	var material := ShaderMaterial.new()
 	material.shader = RUIN_SHADER
-	# After the endless surface (10) so this stone remains the material seen
-	# through the translucent raised tide volume (13), before its cool veil.
-	material.render_priority = 11
+	# Opaque geometry: the endless sea samples this in SCREEN_TEXTURE.
+	material.render_priority = 0
 	material.set_shader_parameter("stone_color", color)
 	material.set_shader_parameter("lit_color", lit)
 	material.set_shader_parameter("water_level", water_level)
@@ -37,16 +41,19 @@ func _material(color: Color, lit: Color, masonry: float, caustics: float, glow: 
 	material.set_shader_parameter("caustic_strength", caustics)
 	material.set_shader_parameter("glow_strength", glow)
 	_materials.append(material)
+	_grades.append({"material": material, "stone": color, "lit": lit})
 	return material
 
 
 func _build_materials() -> void:
-	# Warm limestone under cool turquoise water reads as a distinct submerged
-	# structure instead of another blue shape camouflaged by the sea.
-	_masonry = _material(Color("#d9a35b"), Color("#ffe6a8"), 0.82, 0.34, 0.05)
-	_cap = _material(Color("#efbd76"), Color("#fff0bd"), 0.62, 0.40, 0.07)
-	_rubble = _material(Color("#b98d62"), Color("#f5d9a1"), 0.24, 0.38, 0.03)
-	_window = _material(Color("#182a35"), Color("#476d78"), 0.0, 0.0, 0.18)
+	# Weathered limestone and slate: cool, wet lower courses, paler worn caps
+	# with olive moss, and deep lancets with a faint marine-glass glow.  Seawater
+	# adds the cyan cast in the ocean pass, so the stone itself keeps its warmth.
+	_masonry = _material(Color("#283249"), Color("#f2d294"), 0.80, 0.34, 0.045)
+	_cap = _material(Color("#36455b"), Color("#ffe1a3"), 0.72, 0.44, 0.05)
+	_rubble = _material(Color("#283247"), Color("#c4b696"), 0.68, 0.28, 0.02)
+	_window = _material(Color("#141c35"), Color("#ffd58b"), 0.40, 0.12, 0.20)
+	_apply_palette(DEFAULT_SHALLOW, DEFAULT_DEEP)
 
 
 func _build_foundation() -> void:
@@ -144,7 +151,6 @@ func _add_box(label: String, size: Vector3, position: Vector3, material: ShaderM
 	instance.mesh = mesh
 	instance.material_override = material
 	instance.position = position
-	instance.layers = RUIN_LAYER
 	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(instance)
 	return instance
@@ -153,3 +159,63 @@ func _add_box(label: String, size: Vector3, position: Vector3, material: ShaderM
 func set_ocean_time(value: float) -> void:
 	for material in _materials:
 		material.set_shader_parameter("ocean_time", value)
+
+
+## Sea-glass stone follows the same two live colors as the sea.  Rotating the
+## masonry's cool hue by the palette's offset keeps every course, joint and
+## cap's relative value intact: red gives wine/rose masonry, amber sandstone,
+## blue-cyan moonstone.  The default pair reproduces the original art exactly.
+func set_sea_palette(shallow: Color, deep: Color) -> void:
+	_apply_palette(shallow, deep)
+
+
+func _apply_palette(shallow: Color, deep: Color) -> void:
+	if _grades.is_empty():
+		return
+	var is_default := shallow.is_equal_approx(DEFAULT_SHALLOW) and deep.is_equal_approx(DEFAULT_DEEP)
+	var hue_offset := 0.0
+	var saturation_scale := 1.0
+	var value_scale := 1.0
+	if not is_default:
+		var anchor := shallow.lerp(deep, 0.25)
+		var default_anchor := DEFAULT_SHALLOW.lerp(DEFAULT_DEEP, 0.25)
+		if anchor.s < 0.025:
+			# Near-neutral water gives silvered, pearl-washed masonry rather
+			# than an arbitrary hue picked from a gray pixel.
+			saturation_scale = 0.14
+			value_scale = clampf(anchor.v / default_anchor.v, 0.86, 1.16)
+		else:
+			hue_offset = fposmod(anchor.h - default_anchor.h + 0.5, 1.0) - 0.5
+			saturation_scale = clampf(anchor.s / default_anchor.s, 0.68, 1.12)
+			value_scale = clampf(anchor.v / default_anchor.v, 0.88, 1.14)
+	for grade in _grades:
+		var material := grade["material"] as ShaderMaterial
+		if is_default:
+			material.set_shader_parameter("stone_color", grade["stone"])
+			material.set_shader_parameter("lit_color", grade["lit"])
+		else:
+			material.set_shader_parameter("stone_color", _grade_color(grade["stone"], hue_offset, saturation_scale, value_scale))
+			material.set_shader_parameter("lit_color", _grade_color(grade["lit"], hue_offset, saturation_scale, value_scale))
+	if is_default:
+		_apply_lighting(DEFAULT_CAUSTIC, DEFAULT_MOSS, DEFAULT_MORTAR)
+	else:
+		var light := shallow.lerp(Color.WHITE, 0.52)
+		var caustic := light.lerp(Color("#ffe0a0"), 0.32) * Color(0.68, 0.68, 0.68, 1.0)
+		var drift := deep.lerp(shallow, 0.34)
+		var moss := Color(drift.r * 0.72, drift.g * 0.68, drift.b * 0.76, 1.0)
+		var mortar := light.lerp(deep, 0.56) * Color(0.48, 0.48, 0.48, 1.0)
+		_apply_lighting(caustic, moss, mortar)
+
+
+func _grade_color(source: Color, hue_offset: float, saturation_scale: float, value_scale: float) -> Color:
+	var hue := fposmod(source.h + hue_offset, 1.0)
+	var saturation := clampf(source.s * saturation_scale, 0.0, 1.0)
+	var value := clampf(source.v * value_scale, 0.0, 1.0)
+	return Color.from_hsv(hue, saturation, value, 1.0)
+
+
+func _apply_lighting(caustic: Color, moss: Color, mortar: Color) -> void:
+	for material in _materials:
+		material.set_shader_parameter("caustic_color", caustic)
+		material.set_shader_parameter("moss_color", moss)
+		material.set_shader_parameter("mortar_color", mortar)

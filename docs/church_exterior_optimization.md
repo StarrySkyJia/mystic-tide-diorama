@@ -39,11 +39,13 @@
 ## 场景内容
 
 - 原外墙、两棵树、雕像、水草、藤蔓和五只水母。
-- 像素水波、克制的暖色玻璃反射、三条低雾、16 个玻璃尘点。
+- 连续全海面、克制的暖色玻璃反射、高度雾、定向光柱与漂浮微尘。
 - 外墙 shader 只对原纹理中的玻璃色域增加暖色发光，不洗白石材。
 - 水母浮动、水草摇摆、Q/E 相机环绕。
-- 无小船、无传送门、无碰撞驾驶逻辑，便于集中比较模型和材质。
-- 右上角共用三场景切换栏，可直接返回秘境之海或进入晨雾圣堂。
+- 可使用 WASD / 方向键驾驶小船，具有真实凸包碰撞、随浪浮沉、船尾浪与接触飞沫。
+- 右上角共用五场景切换栏，可进入秘境之海、晨雾圣堂、海底神庙与晴夏环礁。
+
+外墙、树根、雕像与水草通过 `church_exterior_contact_foam.gd` 提取真实模型水线；船底则由共享 `ocean_contact_fx.gd` 对现有 `BoatHullConvexCollision` 凸包和平均潮面求三角形交线。船体截面保留在局部空间，每帧随船移动和转向，再复用岸线泡沫的浪高、拍岸、颜色与飞沫逻辑。当前 20 个截面顶点产生 38 个船体泡沫采样点；不添加额外物理碰撞，也不使用固定椭圆。外墙关闭 `scan_static_shore`，避免不可见停船圆柱产生白沫，船体仍由专用动态轮廓处理。
 
 ## 运行与验证
 
@@ -57,7 +59,7 @@ godot --path . --audio-driver Dummy --script res://scripts/church_exterior_smoke
 当前环境使用的引擎是 Godot 4.7.2，Compatibility / OpenGL。功能测试通过：
 
 ```text
-CHURCH_EXTERIOR_SMOKE_OK meshes=19 triangles=10247 materials_complete=true source_rose_window=true jellies=5 orbit=true
+CHURCH_EXTERIOR_SMOKE_OK meshes=19 triangles=10247 materials_complete=true source_rose_window=true jellies=5 orbit=true boat=true fog=true opaque_masonry=true palette=true waterline_contours=22 contact_sites=347 hull_foam_sites=38
 ```
 
 最终 72 帧真实 OpenGL 预览与功能测试日志均无 `ERROR` / `SCRIPT ERROR`。不要用 `--headless` 判断画面：该模式的 Dummy renderer 不会生成有效截图。
@@ -75,5 +77,7 @@ python tools/package_church_exterior.py
 - `render/church_exterior_preview.png`
 - `render/church_exterior_preview.gif`
 - `render/church_exterior_comparison.png`
+- `render/church_exterior_hull_contact.png`：停泊时真实船底水线白沫，2× 最近邻放大。
+- `render/church_exterior_hull_contact_turning.png`：航行转向时仍贴合船体碰撞截面的白沫，2× 最近邻放大。
 
 `tools/package_church_exterior.py` 要求 Pillow；它保持原生像素尺寸，不通过放大后缩小制造模糊。GIF 使用 128 色、无抖动量化。

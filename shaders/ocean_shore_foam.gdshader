@@ -5,6 +5,13 @@ shader_type spatial;
 render_mode unshaded, blend_mix, depth_draw_never, cull_disabled;
 
 uniform float opacity : hint_range(0.0, 1.0) = 1.0;
+uniform vec4 foam_edge_color : source_color = vec4(0.808, 0.969, 0.973, 1.0);
+uniform vec4 foam_body_color : source_color = vec4(0.557, 0.875, 0.894, 1.0);
+uniform vec4 foam_light_color : source_color = vec4(0.988, 1.0, 0.988, 1.0);
+uniform float foam_light_gain : hint_range(0.0, 1.0) = 1.0;
+// Zero keeps the original two-tone lacquer.  A positive ramp adds the mid
+// aqua stop and feathers both the body and the lit lip of the lattice.
+uniform float crest_ramp : hint_range(0.0, 1.0) = 0.0;
 varying vec4 contact_state;
 
 float hash21(vec2 p) {
@@ -52,9 +59,15 @@ void fragment() {
 	float lip = 1.0 - smoothstep(0.0, 0.11, abs(distance_from_contact - lip_position));
 	float shoulder = (1.0 - smoothstep(0.0, width * 0.50, max(distance_from_contact, 0.0))) * 0.22;
 	float density = band * lace * 0.88 + lip * band * 0.42 + band * shoulder * 0.38;
-	vec3 turquoise = vec3(0.62, 0.93, 0.94);
-	vec3 foam_white = vec3(0.97, 1.0, 0.97);
-	vec3 tint = mix(turquoise, foam_white, clamp(lace * 0.72 + lip * 0.65, 0.0, 1.0));
+	float crest = clamp(lace * 0.72 + lip * 0.65, 0.0, 1.0);
+	vec3 tint;
+	if (crest_ramp > 0.001) {
+		vec3 body = mix(foam_edge_color.rgb, foam_body_color.rgb, smoothstep(0.02, 0.58, crest));
+		float lit = smoothstep(0.30, 1.0, crest) * foam_light_gain;
+		tint = mix(body, foam_light_color.rgb, lit);
+	} else {
+		tint = mix(vec3(0.62, 0.93, 0.94), vec3(0.97, 1.0, 0.97), crest * foam_light_gain);
+	}
 	tint *= mix(0.77, 1.08, surge);
 	ALBEDO = tint;
 	ALPHA = clamp(density * ends * opacity_now * opacity, 0.0, 1.0);

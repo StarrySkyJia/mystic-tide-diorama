@@ -4,6 +4,15 @@
 # Generated renders, previews and exported tool output
 render/
 tools_out/
+build/
+dist/
+
+# Legacy standalone Three.js prototype (not part of the Godot web build)
+threejs/
+
+# Python bytecode caches
+__pycache__/
+*.pyc
 
 # Local asset-tool backups
 *.blend1

@@ -46,6 +46,21 @@ func _ready() -> void:
 	set_process(false)
 
 
+func set_crest_light(
+		edge: Color, body: Color, light: Color, gain: float, feather: float,
+		froth_energy := 1.0
+) -> void:
+	var material := material_override as ShaderMaterial
+	if material == null:
+		return
+	material.set_shader_parameter("foam_edge_color", edge)
+	material.set_shader_parameter("foam_body_color", body)
+	material.set_shader_parameter("foam_light_color", light)
+	material.set_shader_parameter("foam_light_gain", clampf(gain, 0.0, 1.0))
+	material.set_shader_parameter("froth_feather", clampf(feather, 0.0, 1.0))
+	material.set_shader_parameter("froth_energy", clampf(froth_energy, 0.001, 1.0))
+
+
 func get_wake_summary() -> Dictionary:
 	var ribbon_active := 0
 	var left_active := 0

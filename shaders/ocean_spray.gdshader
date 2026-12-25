@@ -4,6 +4,11 @@ shader_type spatial;
 // with a bright core and a translucent aqua edge.
 render_mode unshaded, blend_mix, depth_draw_never, cull_disabled;
 
+uniform vec4 spray_rim_color : source_color = vec4(0.78, 0.961, 0.976, 1.0);
+uniform vec4 spray_rim_warm_color : source_color = vec4(0.906, 0.980, 1.0, 1.0);
+uniform vec4 spray_light_color : source_color = vec4(1.0, 0.996, 0.965, 1.0);
+uniform float spray_light_gain : hint_range(0.0, 1.0) = 1.0;
+
 varying vec4 spray_state;
 
 void vertex() {
@@ -24,8 +29,9 @@ void fragment() {
 	float core = 1.0 - smoothstep(0.20, 0.70, radius);
 	float fresh = smoothstep(0.0, 0.10, age);
 	float fade = clamp((1.0 - age) * 2.8, 0.0, 1.0);
-	vec3 rim = mix(vec3(0.57, 0.91, 0.95), vec3(0.80, 0.96, 1.0), seed);
-	vec3 brightness = mix(rim, vec3(1.0, 0.99, 0.93), clamp(core * 0.84 + fresh * 0.18, 0.0, 1.0));
+	vec3 rim = mix(spray_rim_color.rgb, spray_rim_warm_color.rgb, seed);
+	float lit = clamp((core * 0.84 + fresh * 0.18) * spray_light_gain, 0.0, 1.0);
+	vec3 brightness = mix(rim, spray_light_color.rgb, lit);
 	ALBEDO = brightness;
 	ALPHA = clamp(shape * (0.55 + 0.45 * core) * fresh * fade * opacity, 0.0, 1.0);
 }

@@ -1,7 +1,7 @@
 extends CanvasLayer
 
 ## Global scene ferry for the pixel dioramas.
-## request_travel("island" / "church" / "exterior" / "temple" / "atoll") plays a dissolve,
+## request_travel("island" / "church" / "exterior" / "temple" / "atoll" / "village" / "yule") plays a dissolve,
 ## swaps the scene at the midpoint and hands the destination an arrival pose.
 ## It never moves the boat by itself: each diorama consumes its arrival pose
 ## when it builds its own CharacterBody3D.
@@ -15,6 +15,8 @@ const SCENES := {
 	"exterior": "res://scenes/church_exterior.tscn",
 	"temple": "res://scenes/undersea_temple.tscn",
 	"atoll": "res://scenes/atoll.tscn",
+	"village": "res://scenes/christmas_village.tscn",
+	"yule": "res://scenes/yule_hearth.tscn",
 }
 const TRANSITION_DURATION := 1.15
 const ARRIVALS := {

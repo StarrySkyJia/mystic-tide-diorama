@@ -5,6 +5,16 @@ shader_type spatial;
 // opening into bubbles and flecks instead of staying an opaque white stripe.
 render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, shadows_disabled;
 
+// Shared defaults reproduce the original crisp white wake.  A scene can ask
+// the same froth for a lower-energy ramp (edge -> body -> light) and feather
+// the density thresholds instead of painting a solid white plateau.
+uniform vec4 foam_edge_color : source_color = vec4(0.451, 0.831, 0.886, 1.0);
+uniform vec4 foam_body_color : source_color = vec4(0.769, 0.965, 0.969, 1.0);
+uniform vec4 foam_light_color : source_color = vec4(0.976, 1.0, 0.988, 1.0);
+uniform float foam_light_gain : hint_range(0.0, 1.0) = 1.0;
+uniform float froth_feather : hint_range(0.0, 1.0) = 0.0;
+uniform float froth_energy : hint_range(0.001, 1.0) = 1.0;
+
 varying vec4 foam_state; // x=age, y=seed, z=kind, w=opacity
 varying vec3 foam_world;
 
@@ -39,22 +49,23 @@ vec4 stern_froth(float age, float opacity, vec2 p, vec2 wp) {
 	float broad = foam_fbm(wp * vec2(6.3, 7.1) + vec2(4.7, 1.3));
 	float torn = foam_fbm(wp * vec2(16.5, 14.8) + vec2(11.9, 8.6));
 	float bubbles = foam_noise(wp * vec2(38.0, 32.0) + vec2(2.4, 13.1));
-	float threshold = mix(0.355, 0.620, age);
+	float threshold = mix(0.355, 0.620, age) + froth_feather * 0.090;
+	float feather = mix(0.155, 0.260, froth_feather);
 	float density = broad * 0.61 + torn * 0.39 + (bubbles - 0.5) * 0.10;
-	float curds = smoothstep(threshold - 0.025, threshold + 0.155, density);
-	float aeration = smoothstep(threshold - 0.17, threshold + 0.055, density);
+	float curds = smoothstep(threshold - 0.025, threshold + feather, density);
+	float aeration = smoothstep(threshold - 0.17, threshold + 0.055 + froth_feather * 0.14, density);
 	// Feather the patch into the swell. Noise perturbs its contour, so there
 	// are no rectangular MultiMesh edges or isolated circular particle dots.
 	float ragged = abs(p.y) + (broad - 0.49) * 0.45 + (torn - 0.49) * 0.13;
 	float sides = 1.0 - smoothstep(0.68, 0.99, ragged);
 	float ends = smoothstep(-1.0, -0.70, p.x) * (1.0 - smoothstep(0.62, 1.0, p.x));
 	float envelope = sides * ends;
-	float white_mix = smoothstep(0.10, 0.74, curds);
-	vec3 aerated_aqua = mix(vec3(0.18, 0.68, 0.77), vec3(0.57, 0.93, 0.92), aeration);
-	vec3 colour = mix(aerated_aqua, vec3(0.95, 1.0, 0.98), white_mix);
+	float white_mix = smoothstep(0.10, mix(0.74, 0.94, froth_feather), curds);
+	vec3 aerated_aqua = mix(foam_edge_color.rgb, foam_body_color.rgb, aeration);
+	vec3 colour = mix(aerated_aqua, foam_light_color.rgb, clamp(white_mix * foam_light_gain, 0.0, 1.0));
 	float milky = aeration * (0.16 + 0.10 * (1.0 - age));
 	float froth = curds * (0.69 + 0.17 * (1.0 - age));
-	float alpha = envelope * opacity * clamp(milky + froth, 0.0, 0.94);
+	float alpha = envelope * opacity * clamp(milky + froth, 0.0, 0.94) * froth_energy;
 	return vec4(colour, alpha);
 }
 
@@ -96,9 +107,9 @@ void fragment() {
 	float porous = smoothstep(0.33 + 0.27 * age, 0.57 + 0.22 * age, fine_flow + (grains - 0.5) * 0.22);
 	float solid_core = clamp(mix(0.90 + 0.10 * grains, porous, erosion_gate), 0.0, 1.0);
 	float shoulder_air = smoothstep(0.30 + 0.08 * age, 0.66, fine_flow * 1.05 + scallop * 0.3);
-	vec3 aqua = mix(vec3(0.16, 0.64, 0.75), vec3(0.54, 0.91, 0.93), inner_shoulder);
-	vec3 foam_white = vec3(0.95, 1.0, 0.975);
-	vec3 tint = mix(aqua, foam_white, clamp(core * solid_core * 0.95 + grains * 0.07 * shoulder, 0.0, 1.0));
+	vec3 aqua = mix(foam_edge_color.rgb, foam_body_color.rgb, inner_shoulder);
+	float light_mix = clamp(core * solid_core * 0.95 + grains * 0.07 * shoulder, 0.0, 1.0);
+	vec3 tint = mix(aqua, foam_light_color.rgb, clamp(light_mix * foam_light_gain, 0.0, 1.0));
 	float shoulder_alpha = shoulder * (0.24 + 0.28 * shoulder_air + 0.10 * inner_shoulder);
 	float core_alpha = core * solid_core * (0.82 + 0.16 * grains);
 	float alpha = clamp((shoulder_alpha + core_alpha) * opacity, 0.0, 1.0);

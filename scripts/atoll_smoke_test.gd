@@ -3,7 +3,7 @@ extends SceneTree
 ## Functional smoke test for 晴夏环礁 / Sunlit Atoll. Run with:
 ##   godot --headless --path . --script res://scripts/atoll_smoke_test.gd
 ## Verifies the authored GLB, textured runtime materials, banded sea shader,
-## seamless breeze loop, Q/E + wheel camera and shared five-scene navigation.
+## seamless breeze loop, Q/E + wheel camera and shared six-scene navigation.
 
 const EXPECTED_MESH_INSTANCES := 68
 const EXPECTED_TRIANGLES := 7642
@@ -14,6 +14,7 @@ const DESTINATION_BUTTONS := {
 	"exterior": "ExteriorButton",
 	"temple": "TempleButton",
 	"atoll": "AtollButton",
+	"village": "VillageButton",
 }
 
 
@@ -75,7 +76,7 @@ func _run() -> void:
 	var camera := scene.get("camera") as Camera3D
 	assert(camera != null and camera.current and camera.projection == Camera3D.PROJECTION_PERSPECTIVE, "hero camera is perspective and current")
 
-	# HUD copy + the shared navigation bar with five destinations.
+	# HUD copy + the shared navigation bar with seven destinations.
 	var title := scene.find_child("AtollTitle", true, false) as Label
 	var subtitle := scene.find_child("AtollSubtitle", true, false) as Label
 	var footer := scene.find_child("AtollFooter", true, false) as Label
@@ -85,7 +86,7 @@ func _run() -> void:
 	var switcher := scene.get_node_or_null("SceneSwitcher") as CanvasLayer
 	assert(switcher != null and switcher.get("current_scene_id") == "atoll", "shared switcher marks atoll selected")
 	var destinations := switcher.get("DESTINATIONS") as Array
-	assert(destinations.size() == 5, "switcher lists five dioramas")
+	assert(destinations.size() == 7, "switcher lists seven dioramas")
 	for destination_id in DESTINATION_BUTTONS:
 		var button := scene.find_child(DESTINATION_BUTTONS[destination_id], true, false) as Button
 		assert(button != null and button.is_visible_in_tree(), "switcher button exists: " + destination_id)

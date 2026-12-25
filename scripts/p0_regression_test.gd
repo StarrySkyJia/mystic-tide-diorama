@@ -82,15 +82,25 @@ func _run() -> void:
 	var scatter_code := scatter_material.shader.get_code()
 	var ext_camera := exterior.get("camera") as Camera3D
 	_check(fog_material.render_priority == 8 and (ext_camera.get_script().is_tool()), "atmosphere stays below the water pass")
-	var ruins := exterior.get("submerged_ruins") as Node3D
-	var ruin_material := (ruins.get("_masonry") as ShaderMaterial)
-	var tide_volume := exterior.get("tide_volume") as MeshInstance3D
-	var tide_material := tide_volume.material_override as ShaderMaterial
-	_check(ruin_material.render_priority == 11 and ruin_material.render_priority > surface_priority, "drowned masonry sits after the painted sea")
-	_check(tide_material.render_priority == 13 and tide_material.render_priority > ruin_material.render_priority, "the translucent raised tide filters the masonry after it is drawn")
-	_check(float(tide_volume.call("get_depth")) > 3.0 and float(tide_material.get_shader_parameter("top_opacity")) < 0.8, "exterior tide has real depth and a semi-transparent surface")
-	_check(tide_material.shader.get_code().contains("ALPHA = result.a"), "tide column uses true alpha blending")
-	_check((ext_camera.get("_follow_target") as Node) != null, "exterior camera follows its boat")
+	var ext_water := exterior.get("water") as MeshInstance3D
+	var ext_material := ext_water.material_override as ShaderMaterial
+	var ext_code := ext_material.shader.get_code()
+	var slab := exterior.get("diorama_slab") as MeshInstance3D
+	var slab_mesh := slab.mesh as BoxMesh
+	_check(ext_material.shader.resource_path == "res://shaders/exterior_diorama_sea.gdshader", "exterior uses the unified tidal diorama sea shader")
+	_check(slab.get_parent() == exterior and slab.material_override == ext_material and slab.layers == 2, "the closed tide block shares the single diorama water material")
+	_check(slab_mesh != null and slab_mesh.size.is_equal_approx(Vector3(20.2, 3.0, 20.2)) and slab.scale.is_equal_approx(Vector3.ONE), "tide block is one closed square basin with twice the former elliptical area")
+	_check(absf((slab_mesh.size.x * slab_mesh.size.z) / (PI * 8.65 * 7.45) - 2.0) < 0.05, "square surface doubles the previous basin area")
+	_check(slab.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, "the water block never shadows itself or blocks the key light")
+	var drowned := exterior.get("submerged_ruins") as Node3D
+	_check(drowned != null and drowned.name == "DrownedRuinFoundation" and drowned.is_visible_in_tree() and not drowned.find_children("*", "MeshInstance3D", true, false).is_empty(), "the drowned foundation stays present and visible under the clear tide")
+	_check(ext_code.contains("slab_half_extent") and ext_code.contains("solid_hint") and float(ext_material.get_shader_parameter("veil_strength")) < 0.15, "square sea rings and clear-water veil expose the sunken masonry")
+	_check(not (ext_water.get("_surface_mesh") as Node3D).visible and not (ext_water.get("_seabed_floor") as Node3D).visible, "the legacy endless surface and seabed are hidden under the closed block")
+	_check((ext_camera.get("_follow_target") as Node) == null, "the diorama keeps its composed fixed framing while the boat sails and the camera orbits")
+	var ext_rigs_ok := exterior.get("reflection_rig") != null and exterior.get("sun_shadow_rig") != null
+	_check(ext_rigs_ok and bool(ext_material.get_shader_parameter("ext_reflection_enabled")) and bool(ext_material.get_shader_parameter("sun_shadow_enabled")), "planar reflection and projected sun-shadow rigs are wired into the water material")
+	_check(ext_code.contains("texture(ext_reflection_texture") and ext_code.contains("texture(sun_shadow_texture") and ext_code.contains("render_mode unshaded"), "water samples real live reflection and shadow coverage maps in the shared unshaded pixel style")
+	_check(float(ext_material.get_shader_parameter("ext_reflection_strength")) >= 1.0 and float(ext_material.get_shader_parameter("cast_shadow_strength")) > 0.6, "reflections and projected object shadows keep meaningful live strength")
 	_check(not fog_code.contains("inverse_view") and not fog_code.contains("inverse_projection"), "fog uses explicit orthographic rays, not the old inverse matrices")
 	_check(fog_code.contains("mix(camera_far, camera_near, clamp(raw_depth, 0.0, 1.0))"), "fog converts reversed depth to linear orthographic distance")
 	_check(not scatter_code.contains("inverse_view") and not scatter_code.contains("inverse_projection"), "scatter uses explicit orthographic rays")
@@ -115,10 +125,8 @@ func _run() -> void:
 	ext_camera.set("target_yaw", deg_to_rad(180.0))
 	for frame in range(2):
 		await process_frame
-	var ext_water := exterior.get("water") as MeshInstance3D
-	var ext_material := ext_water.material_override as ShaderMaterial
-	_check(float(ext_material.get_shader_parameter("atmosphere_strength")) < 0.5, "main water clears the old baked-in double haze")
-	_check(float(ext_material.get_shader_parameter("clarity_deep")) >= 0.6, "deep water remains translucent enough for drowned architecture")
+	_check(float(fog.get("fog_density")) > 0.0 and float(fog.get("maximum_opacity")) <= 0.90 and exterior.get("fog_panel") != null and exterior.get("sun_panel") != null, "the live fog volume and both control cards are mounted on the diorama")
+	_check(float(ext_material.get_shader_parameter("river_bottom")) < float(ext_material.get_shader_parameter("water_level")) and float(ext_material.get_shader_parameter("veil_strength")) < 0.5, "the cut-water strata and translucent veil stay anchored to the closed basin")
 	exterior.queue_free()
 	for frame in range(3):
 		await process_frame

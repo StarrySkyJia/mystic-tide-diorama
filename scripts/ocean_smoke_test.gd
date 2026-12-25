@@ -62,6 +62,7 @@ func _run() -> void:
 	var foam := water.get("_foam") as MultiMeshInstance3D
 	var rest_contact: Dictionary = contact.call("get_contact_summary")
 	_check(bool(rest_contact["scanned"]) and int(rest_contact["shore_sites"]) >= 100 and int(rest_contact["crest_lifted_sites"]) > 0 and int(rest_contact["spray_capacity"]) == 224, "real collision contours feed moving shoreline surf while the hull is moored")
+	_check(int(rest_contact["vessel_sites"]) >= 12 and int(rest_contact["vessel_contour_points"]) >= 6, "the moving boat has a real convex-hull waterline contact section")
 	var lattice_before_follow := lattice.global_position
 	var start := boat.global_position
 	Input.action_press("boat_forward")

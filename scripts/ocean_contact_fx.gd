@@ -19,6 +19,7 @@ const UP := Vector3.UP
 
 var ocean: MeshInstance3D
 var layers := 2
+var scan_static_bodies := true
 var _foam_instance: MultiMeshInstance3D
 var _foam_mesh: MultiMesh
 var _spray_instance: MultiMeshInstance3D
@@ -28,6 +29,9 @@ var _spray_material: ShaderMaterial
 var _sites: Array[Dictionary] = []
 var _spray: Array[Dictionary] = []
 var _vessel: Node3D
+var _vessel_contour := PackedVector2Array()
+var _vessel_site_start := -1
+var _vessel_site_count := 0
 var _rng := RandomNumberGenerator.new()
 var _elapsed := 0.0
 var _shore_age := 0.0
@@ -59,6 +63,172 @@ func _ready() -> void:
 
 func track_boat(body: Node3D) -> void:
 	_vessel = body
+	_prepare_vessel_contour()
+
+
+## Intersect the boat's actual ConvexPolygonShape3D with the mean tide plane.
+## The resulting local-space section follows the steering body every frame;
+## the shared surf pass then adds the same waves, lapping and spray as the
+## ruins. No ellipse, bounding box or extra physics collider is involved.
+func _prepare_vessel_contour() -> void:
+	if _vessel == null or ocean == null or _vessel_site_count > 0:
+		return
+	var collision := _vessel.get_node_or_null("BoatHullConvexCollision") as CollisionShape3D
+	if collision == null or collision.shape == null:
+		return
+	var debug_mesh := collision.shape.get_debug_mesh()
+	if debug_mesh == null:
+		return
+	var level := float(ocean.get("water_level"))
+	var collision_inverse := collision.global_transform.affine_inverse()
+	var local_water := collision_inverse * Vector3(collision.global_position.x, level, collision.global_position.z)
+	var to_vessel := _vessel.global_transform.affine_inverse() * collision.global_transform
+	var crossings: Array[Vector2] = []
+	for surface in range(debug_mesh.get_surface_count()):
+		if debug_mesh.surface_get_primitive_type(surface) != Mesh.PRIMITIVE_TRIANGLES:
+			continue
+		var arrays := debug_mesh.surface_get_arrays(surface)
+		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+		var count := indices.size() if not indices.is_empty() else vertices.size()
+		for index in range(0, count - 2, 3):
+			var triangle: Array[Vector3] = []
+			for corner in range(3):
+				var vertex_index := indices[index + corner] if not indices.is_empty() else index + corner
+				triangle.append(vertices[vertex_index])
+			var hits: Array[Vector3] = []
+			for edge in range(3):
+				var a := triangle[edge]
+				var b := triangle[(edge + 1) % 3]
+				var da := a.y - local_water.y
+				var db := b.y - local_water.y
+				if absf(da) <= 0.00001 and absf(db) <= 0.00001:
+					continue
+				if not ((da < 0.0 and db >= 0.0) or (db < 0.0 and da >= 0.0)):
+					continue
+				var hit := a.lerp(b, da / (da - db))
+				var duplicate := false
+				for existing in hits:
+					if existing.distance_squared_to(hit) < 0.000001:
+						duplicate = true
+						break
+				if not duplicate:
+					hits.append(hit)
+			if hits.size() != 2:
+				continue
+			for hit in hits:
+				var point_3d := to_vessel * hit
+				var point := Vector2(point_3d.x, point_3d.z)
+				var duplicate := false
+				for existing in crossings:
+					if existing.distance_squared_to(point) < 0.000025:
+						duplicate = true
+						break
+				if not duplicate:
+					crossings.append(point)
+	if crossings.size() < 3:
+		return
+	var center := Vector2.ZERO
+	for point in crossings:
+		center += point
+	center /= float(crossings.size())
+	# A convex collider's plane section is convex, so angular ordering gives
+	# its exact perimeter without a general polygon triangulator.
+	crossings.sort_custom(func(a: Vector2, b: Vector2) -> bool:
+		return atan2(a.y - center.y, a.x - center.x) < atan2(b.y - center.y, b.x - center.x)
+	)
+	_vessel_contour = PackedVector2Array(crossings)
+	var twice_area := 0.0
+	for index in range(_vessel_contour.size()):
+		var point := _vessel_contour[index]
+		var next := _vessel_contour[(index + 1) % _vessel_contour.size()]
+		twice_area += point.x * next.y - next.x * point.y
+	if absf(twice_area) < 0.001:
+		_vessel_contour.clear()
+		return
+	var winding := 1.0 if twice_area > 0.0 else -1.0
+	var segments: Array[Vector2] = []
+	for index in range(_vessel_contour.size()):
+		var start := _vessel_contour[index]
+		var finish := _vessel_contour[(index + 1) % _vessel_contour.size()]
+		var delta := finish - start
+		if delta.length_squared() < 0.000001:
+			continue
+		segments.append(start)
+		segments.append(finish)
+		segments.append(Vector2(delta.y, -delta.x).normalized() * winding)
+	_vessel_site_start = _sites.size()
+	_sample_shore_segments(segments, 0.88)
+	_vessel_site_count = _sites.size() - _vessel_site_start
+	for index in range(_vessel_site_start, _sites.size()):
+		var site := _sites[index]
+		site["vessel"] = true
+		site["local_base"] = site["base"]
+		site["local_tangent"] = site["tangent"]
+		site["local_normal"] = site["normal"]
+		site["width_scale"] = 0.72
+	_foam_mesh.visible_instance_count = _sites.size()
+	_sync_vessel_contour()
+
+
+func _sync_vessel_contour() -> void:
+	if _vessel == null or not is_instance_valid(_vessel) or _vessel_site_start < 0:
+		return
+	var transform := _vessel.global_transform
+	for index in range(_vessel_site_start, _vessel_site_start + _vessel_site_count):
+		var site := _sites[index]
+		var local_base: Vector2 = site["local_base"]
+		var world := transform * Vector3(local_base.x, 0.0, local_base.y)
+		site["base"] = Vector2(world.x, world.z)
+		var local_tangent: Vector2 = site["local_tangent"]
+		var tangent := transform.basis * Vector3(local_tangent.x, 0.0, local_tangent.y)
+		site["tangent"] = Vector2(tangent.x, tangent.z).normalized()
+		var local_normal: Vector2 = site["local_normal"]
+		var normal := transform.basis * Vector3(local_normal.x, 0.0, local_normal.y)
+		site["normal"] = Vector2(normal.x, normal.z).normalized()
+
+
+## Authored contours use the same lapping lace, wave height and spray pool as
+## scanned colliders.  Points are world x/z positions on the water side of an
+## object; the signed area makes either polygon winding point out to open sea.
+func add_shore_contour(points: PackedVector2Array, energy_scale := 1.0) -> void:
+	if points.size() < 3 or _foam_mesh == null or Engine.is_editor_hint():
+		return
+	var twice_area := 0.0
+	for index in range(points.size()):
+		var point := points[index]
+		var next := points[(index + 1) % points.size()]
+		twice_area += point.x * next.y - next.x * point.y
+	if absf(twice_area) < 0.001:
+		return
+	var winding := 1.0 if twice_area > 0.0 else -1.0
+	var segments: Array[Vector2] = []
+	for index in range(points.size()):
+		var start := points[index]
+		var finish := points[(index + 1) % points.size()]
+		var delta := finish - start
+		if delta.length_squared() < 0.000001:
+			continue
+		var outward := Vector2(delta.y, -delta.x).normalized() * winding
+		segments.append(start)
+		segments.append(finish)
+		segments.append(outward)
+	_sample_shore_segments(segments, energy_scale)
+	_foam_mesh.visible_instance_count = _sites.size()
+
+
+func set_crest_light(edge: Color, body: Color, light: Color, gain: float) -> void:
+	if _foam_material:
+		_foam_material.set_shader_parameter("foam_edge_color", edge)
+		_foam_material.set_shader_parameter("foam_body_color", body)
+		_foam_material.set_shader_parameter("foam_light_color", light)
+		_foam_material.set_shader_parameter("foam_light_gain", gain)
+		_foam_material.set_shader_parameter("crest_ramp", 1.0)
+	if _spray_material:
+		_spray_material.set_shader_parameter("spray_rim_color", edge)
+		_spray_material.set_shader_parameter("spray_rim_warm_color", body)
+		_spray_material.set_shader_parameter("spray_light_color", light)
+		_spray_material.set_shader_parameter("spray_light_gain", gain)
 
 
 func _build_foam_instance() -> void:
@@ -129,6 +299,10 @@ func _begin_shore_scan() -> void:
 
 
 func _prepare_shore_scan() -> void:
+	if not scan_static_bodies:
+		# Exact art-mesh contours replace the invisible boat blocker's outline.
+		_shore_scanned = true
+		return
 	var level := float(ocean.get("water_level"))
 	var allowed: Dictionary = {}
 	var min_x := INF
@@ -286,14 +460,14 @@ func _grid_is_solid(solid: PackedByteArray, cols: int, rows: int, start_x: float
 	return solid[iz * cols + ix] == 1
 
 
-func _sample_shore_segments(segments: Array[Vector2]) -> void:
+func _sample_shore_segments(segments: Array[Vector2], energy_scale := 1.0) -> void:
 	var spacing := 0.21
 	for iteration in range(8):
 		var estimated := 0
 		for index in range(0, segments.size(), 3):
 			var length := segments[index].distance_to(segments[index + 1])
 			estimated += maxi(1, ceili(length / spacing))
-		if estimated <= FOAM_CAPACITY - 4:
+		if _sites.size() + estimated <= FOAM_CAPACITY - 4:
 			break
 		spacing *= 1.13
 	for index in range(0, segments.size(), 3):
@@ -313,6 +487,7 @@ func _sample_shore_segments(segments: Array[Vector2]) -> void:
 			var seed := _rng.randf()
 			var energy := 0.84 + 0.24 * (0.5 + 0.5 * sin(point.x * 0.41 - point.y * 0.31))
 			energy += _rng.randf_range(-0.05, 0.07)
+			energy *= energy_scale
 			_sites.append({
 				"base": point, "tangent": tangent, "normal": normal,
 				"phase": point.x * 0.88 + point.y * 0.68 + _rng.randf_range(-0.22, 0.22),
@@ -328,6 +503,7 @@ func _process(delta: float) -> void:
 	_elapsed += dt
 	if _scan_active:
 		_scan_shore_rows(SHORE_SCAN_BUDGET_USEC)
+	_sync_vessel_contour()
 	_update_shore(dt)
 	_update_vessel_emission(dt)
 	_update_spray(dt)
@@ -351,11 +527,19 @@ func _update_shore(dt: float) -> void:
 	var step_dt := _shore_sweep_dt
 	var level := float(ocean.get("water_level"))
 	var fade_in := smoothstep(0.0, 0.65, _shore_age)
-	for index in range(slice_start, slice_end):
+	var vessel_speed_ratio := 0.0
+	if _vessel != null and is_instance_valid(_vessel):
+		vessel_speed_ratio = clampf(absf(float(_vessel.get("speed"))) / 3.2, 0.0, 1.0)
+	for index in range(_sites.size()):
 		var site: Dictionary = _sites[index]
+		var vessel_site := bool(site.get("vessel", false))
+		if not vessel_site and (index < slice_start or index >= slice_end):
+			continue
 		var base: Vector2 = site["base"]
 		var normal: Vector2 = site["normal"]
 		var energy := float(site["energy"])
+		if vessel_site:
+			energy *= 0.88 + vessel_speed_ratio * 0.38
 		var lap := 0.5 + 0.5 * sin(_elapsed * (2.15 + energy * 0.65) + float(site["phase"]))
 		# One wave sample drives both the crest response and the rendered height.
 		var predicted_position := base + normal * (0.045 + 0.072 * clampf(0.16 + 0.56 * lap + 0.20, 0.0, 1.0))
@@ -368,11 +552,12 @@ func _update_shore(dt: float) -> void:
 		var tangent_3d := Vector3((site["tangent"] as Vector2).x, 0.0, (site["tangent"] as Vector2).y)
 		var normal_3d := Vector3(normal.x, 0.0, normal.y)
 		var length := float(site["length"]) * (0.93 + 0.10 * energy + 0.10 * surge)
-		var width := (0.19 + 0.065 * surge) * sqrt(energy)
+		var width := (0.19 + 0.065 * surge) * sqrt(energy) * float(site.get("width_scale", 1.0))
 		var basis := Basis(tangent_3d * length, normal_3d * width, Vector3.UP)
 		_foam_mesh.set_instance_transform(index, Transform3D(basis, Vector3(position_2d.x, wave_y + 0.022, position_2d.y)))
 		_foam_mesh.set_instance_custom_data(index, Color(surge, float(site["seed"]), crest, fade_in))
-		var accumulator := float(site["accum"]) + step_dt * energy * (0.028 + 1.24 * crest * surge * surge)
+		var site_dt := dt if vessel_site else step_dt
+		var accumulator := float(site["accum"]) + site_dt * energy * (0.028 + 1.24 * crest * surge * surge)
 		var emit_budget := 0
 		while accumulator >= 1.0 and emit_budget < 3:
 			accumulator -= 1.0
@@ -578,5 +763,6 @@ func get_contact_summary() -> Dictionary:
 	return {
 		"scanned": _shore_scanned, "shore_sites": _sites.size(), "crest_lifted_sites": lifted,
 		"strongest_surge": strongest_surge, "spray_active": alive, "spray_capacity": SPRAY_CAPACITY,
-		"foam_capacity": FOAM_CAPACITY
+		"foam_capacity": FOAM_CAPACITY, "vessel_sites": _vessel_site_count,
+		"vessel_contour_points": _vessel_contour.size()
 	}

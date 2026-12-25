@@ -8,6 +8,10 @@ const SURFACE_SHADER := preload("res://shaders/ocean_surface.gdshader")
 const SEABED_SHADER := preload("res://shaders/ocean_seabed.gdshader")
 const FOAM_TRAIL_SCRIPT := preload("res://scripts/ocean_foam_trail.gd")
 const CONTACT_FX_SCRIPT := preload("res://scripts/ocean_contact_fx.gd")
+
+## Emitted whenever the live shallow/deep pair changes.  Scene-specific grade
+## passes listen here so submerged stone, wake light and foam travel together.
+signal water_palette_changed(shallow: Color, deep: Color)
 const REFLECTION_RIG_SCRIPT := preload("res://scripts/ocean_reflection.gd")
 const WATER_RENDER_LAYER := 2
 const MAX_RIPPLES := 32
@@ -22,6 +26,7 @@ const RIPPLE_LIFETIME := 4.2
 @export var ellipse_ratio := 0.82
 @export var water_level := 1.12
 @export var swell_strength := 1.0
+@export var scan_static_shore := true
 @export_range(0.0, 1.0) var geometry_sheen := 0.76
 @export var shallow_color := Color("3bb8ab")
 @export var deep_color := Color("085c6b")
@@ -103,6 +108,7 @@ func _ready() -> void:
 	_contact_fx = CONTACT_FX_SCRIPT.new()
 	_contact_fx.set("ocean", self)
 	_contact_fx.set("layers", layers)
+	_contact_fx.set("scan_static_bodies", scan_static_shore)
 	add_child(_contact_fx)
 	_foam.set("contact_fx", _contact_fx)
 	_reflection_rig = REFLECTION_RIG_SCRIPT.new()
@@ -129,18 +135,34 @@ func set_water_colors(shallow: Color, deep: Color) -> void:
 	shallow_color = shallow
 	deep_color = deep
 	_sync_static_uniforms()
+	water_palette_changed.emit(shallow, deep)
 
 
 ## Scene-specific grading for the shared procedural wake, contact lace and
 ## spray.  Colors climb from a cool turquoise edge through a soft body to a
 ## restrained light; no scene needs a bitmap or a second particle system.
 func set_wake_light_palette(
-		edge: Color, body: Color, light: Color, gain := 0.78, feather := 0.0
+		edge: Color, body: Color, light: Color, gain := 0.78, feather := 0.0,
+		froth_energy := 1.0
 ) -> void:
 	if _foam:
-		_foam.call("set_crest_light", edge, body, light, gain, feather)
+		_foam.call("set_crest_light", edge, body, light, gain, feather, froth_energy)
 	if _contact_fx:
 		_contact_fx.call("set_crest_light", edge, body, light, gain)
+
+
+## Static contact lace is deliberately whiter than the coloured wake.  Keep
+## its own grade so sea colour affects the shoulder, never the foam's heart.
+func set_contact_light_palette(edge: Color, body: Color, light: Color, gain := 0.96) -> void:
+	if _contact_fx:
+		_contact_fx.call("set_crest_light", edge, body, light, gain)
+
+
+## Register an authored water-side contour (x,z world points) for scenes whose
+## beautiful silhouettes are art meshes rather than physics colliders.
+func add_shore_contour(points: PackedVector2Array, energy_scale := 1.0) -> void:
+	if _contact_fx:
+		_contact_fx.call("add_shore_contour", points, energy_scale)
 
 
 func register_interactor(body: Node3D, _interaction_radius := 0.72) -> void:

@@ -7,8 +7,15 @@ render_mode unshaded, cull_back;
 // screen texture, so the drowned architecture stays readable without a
 // transparent sorting pass or depth pre-pass. The submerged stone is cooled
 // and veiled by water, while open water over the ink sky is fully pigmented.
+//
+// On the lagoon top the shader also composites a real planar reflection from
+// a mirrored camera (SubViewport on layer 16) and samples a projected sun
+// shadow map rasterized from the actual above-water temple meshes. Shadowed
+// water shifts toward a deep cool lapis tint while reflections stay legible
+// inside shadows, matching pixel-art water.
 
 uniform sampler2D screen_texture : hint_screen_texture, filter_nearest, repeat_disable;
+uniform sampler2D reflection_texture : source_color, filter_nearest, repeat_disable;
 
 uniform vec4 deep_color : source_color = vec4(0.035, 0.300, 0.472, 1.0);
 uniform vec4 outer_color : source_color = vec4(0.047, 0.486, 0.635, 1.0);
@@ -31,6 +38,32 @@ uniform float sparkle_amount : hint_range(0.0, 1.0) = 0.82;
 uniform float veil_strength : hint_range(0.0, 1.0) = 0.30;
 uniform vec2 trident_waterline = vec2(0.54, -3.24);
 uniform vec2 crown_waterline = vec2(0.15, -2.18);
+
+// Planar reflection controls.
+uniform bool reflection_enabled = false;
+uniform mat4 reflection_matrix;
+uniform float reflection_strength : hint_range(0.0, 1.5) = 1.15;
+uniform float reflection_ripple = 0.32;
+uniform vec4 reflection_water_tint : source_color = vec4(0.80, 0.96, 1.04, 1.0);
+uniform float reflection_tint_amount : hint_range(0.0, 1.0) = 0.25;
+uniform float reflection_scanline : hint_range(0.0, 1.0) = 0.16;
+
+// Cast shadow & warm lantern bounce controls.
+uniform vec3 sun_direction = vec3(0.903, 0.391, -0.159);
+uniform vec3 sun_direction_view = vec3(0.0, 0.0, 1.0);
+uniform vec4 shadow_tint : source_color = vec4(0.54, 0.68, 0.90, 1.0);
+uniform vec4 sunlit_tint : source_color = vec4(1.03, 1.04, 1.0, 1.0);
+uniform float shadow_softness : hint_range(0.0, 1.0) = 0.0;
+
+// Real projected cast-shadow map (alpha coverage of the sun-flattened temple).
+uniform sampler2D sun_shadow_texture : filter_linear, repeat_disable;
+uniform mat4 sun_shadow_matrix;
+uniform bool sun_shadow_enabled = false;
+uniform float cast_shadow_strength : hint_range(0.0, 1.0) = 1.0;
+uniform vec2 lantern_a_xz = vec2(-3.0, 1.05);
+uniform vec2 lantern_b_xz = vec2(-0.95, 1.05);
+uniform float lantern_glow_strength : hint_range(0.0, 1.0) = 0.22;
+uniform vec4 lantern_glow_color : source_color = vec4(0.86, 0.87, 0.56, 1.0);
 
 varying vec3 world_position;
 varying vec3 world_normal;
@@ -87,6 +120,13 @@ float crown_shoal(vec2 q, float phase) {
 	return dist + lap;
 }
 
+float lantern_pool(vec2 q, vec2 center, float phase) {
+	float d = length((q - center) * vec2(1.0, 1.15));
+	float lap = 0.10 * sin(d * 9.0 - phase * 2.0) + 0.05 * sin(q.x * 8.0 + q.y * 5.0 + phase);
+	float v = clamp(1.0 - (d + lap) / 1.25, 0.0, 1.0);
+	return floor(v * 4.0 + 0.001) / 4.0;
+}
+
 void fragment() {
 	vec3 under = texture(screen_texture, SCREEN_UV).rgb;
 	float under_lum = dot(under, vec3(0.2126, 0.7152, 0.0722));
@@ -102,8 +142,9 @@ void fragment() {
 	float brightness_boost = 0.0;
 	float highlight = 0.0;
 	float open_water = 1.0;
+	bool is_top = world_normal.y > 0.42;
 
-	if (world_normal.y > 0.42) {
+	if (is_top) {
 		// ---------- The full lagoon top ----------
 		// Inverse of the mesh's Y rotation, then normalise by ellipse radii.
 		vec2 local = vec2(COS_T * q.x - SIN_T * q.y, SIN_T * q.x + COS_T * q.y);
@@ -259,5 +300,64 @@ void fragment() {
 	// from flattening into silhouette under the veil.
 	colour += under * vec3(0.10, 0.24, 0.24) * solid_hint * (1.0 - clamp(veil, 0.0, 1.0) * 0.4);
 
-	ALBEDO = colour;
+	if (is_top) {
+		// Warm golden light pools beneath the two lanterns, snapped to the lattice.
+		float pool = max(lantern_pool(q, lantern_a_xz, stepped_phase), lantern_pool(q, lantern_b_xz, stepped_phase + 1.4));
+		float pool_amount = pool * lantern_glow_strength * (1.0 - highlight * 0.55);
+		colour = mix(colour, lantern_glow_color.rgb, clamp(pool_amount, 0.0, 1.0));
+
+		// Planar reflection with lattice-snapped wave wobble and stepped weights.
+		float weight = 0.0;
+		vec3 refl_rgb = vec3(0.0);
+		if (reflection_enabled && reflection_strength > 0.0) {
+			float w1 = sin(q.x * 2.7 + q.y * 3.4 + stepped_phase * 2.0)
+				+ 0.45 * sin(q.y * 6.3 - stepped_phase * 3.0);
+			float w2 = cos(q.x * 3.9 - q.y * 2.1 - stepped_phase * 2.4);
+			// Whole-lattice-cell wobble keeps reflected silhouettes coherent while
+			// breaking them into rippling pixel bands across the tide lattice.
+			vec2 wobble = vec2(floor(w1 * 1.4), floor(w2 * 1.4)) * (reflection_ripple / pixel_cells);
+			vec4 clip = reflection_matrix * vec4(world_position + vec3(wobble.x, 0.0, wobble.y), 1.0);
+			vec2 muv = clip.xy / max(clip.w, 0.0001) * 0.5 + 0.5;
+			muv.y = 1.0 - muv.y;
+			if (muv.x >= 0.0 && muv.x <= 1.0 && muv.y >= 0.0 && muv.y <= 1.0) {
+				vec4 refl = texture(reflection_texture, muv);
+				vec3 cam_world = (INV_VIEW_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+				float ndv = clamp(dot(normalize(cam_world - world_position), world_normal), 0.0, 1.0);
+				float fresnel = mix(0.88, 1.0, 1.0 - ndv);
+				// Bright foam crests partially veil reflections, mid and deep bands carry them.
+				float foam_suppress = mix(0.72, 1.0, 1.0 - highlight) * (1.0 - brightness_boost * 0.45);
+				float scan = mix(1.0 - reflection_scanline, 1.0,
+					mod(floor(FRAGCOORD.y + floor(stepped_t * 6.0)), 2.0));
+				weight = clamp(refl.a * reflection_strength * fresnel * foam_suppress * scan, 0.0, 0.90);
+				// Stepped alpha keeps reflections in pixel-art bands rather than smooth glass.
+				weight = floor(weight * 6.0 + 0.5) / 6.0;
+				refl_rgb = mix(refl.rgb, refl.rgb * reflection_water_tint.rgb, reflection_tint_amount);
+			}
+		}
+
+		// Sample the real projected shadow mask by world position. Alpha is the
+		// coverage of the sun-flattened above-water geometry, so every shape is
+		// the true silhouette of pillars, arches, trident and crown spikes.
+		float cast = 0.0;
+		if (sun_shadow_enabled) {
+			vec4 sclip = sun_shadow_matrix * vec4(world_position, 1.0);
+			vec2 suv = sclip.xy / max(abs(sclip.w), 0.0001) * 0.5 + 0.5;
+			suv.y = 1.0 - suv.y;
+			if (suv.x >= 0.0 && suv.x <= 1.0 && suv.y >= 0.0 && suv.y <= 1.0) {
+				cast = texture(sun_shadow_texture, suv).a;
+			}
+			cast = smoothstep(0.32, 0.68, cast) * clamp(cast_shadow_strength, 0.0, 1.0);
+		}
+
+		// Shadowed body shifts toward cool lapis; reflection silhouettes keep their
+		// contrast inside shadows just like real water under a passing shadow.
+		vec3 lit_body = colour * sunlit_tint.rgb;
+		vec3 shadow_body = colour * shadow_tint.rgb;
+		vec3 lit_col = mix(lit_body, refl_rgb, weight);
+		vec3 shadow_col = mix(shadow_body, refl_rgb, weight);
+		ALBEDO = mix(lit_col, shadow_col, cast);
+	} else {
+		// Cut face keeps its watery palette and pixel courses.
+		ALBEDO = colour * 0.94;
+	}
 }

@@ -13,10 +13,11 @@ config_version=5
 config/name="Mystic Tide — Pixel Diorama"
 run/main_scene="res://scenes/main.tscn"
 config/features=PackedStringArray("4.7")
-run/max_fps=120
+run/max_fps=60
 
 [autoload]
 
+PixelMode="*res://scripts/pixel_mode.gd"
 SceneTravel="*res://scripts/scene_travel.gd"
 
 [display]
@@ -26,7 +27,10 @@ window/size/viewport_height=360
 window/size/window_width_override=1280
 window/size/window_height_override=720
 window/stretch/mode="viewport"
-window/vsync/vsync_mode=0
+
+[gui]
+
+theme/custom_font="res://assets/fonts/NotoSansSC-Variable.ttf"
 
 [rendering]
 
